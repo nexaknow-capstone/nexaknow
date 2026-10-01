@@ -5,15 +5,21 @@ import { useAuth, type User } from '../auth/AuthContext'
 
 /** Demo accounts until Clerk lands. Chosen to show the RBAC contrast. */
 const DEMO_USERS: Record<string, User> = {
-  'sarah.k@company.com': {
-    name: 'Sarah Kim',
-    email: 'sarah.k@company.com',
+  'admin@nexaknow.demo': {
+    name: 'Alex Chen',
+    email: 'admin@nexaknow.demo',
+    role: 'admin',
+    department: 'IT',
+  },
+  'manager@nexaknow.demo': {
+    name: 'Priya Nair',
+    email: 'manager@nexaknow.demo',
     role: 'manager',
     department: 'Finance',
   },
-  'tom.b@company.com': {
-    name: 'Tom Baker',
-    email: 'tom.b@company.com',
+  'employee@nexaknow.demo': {
+    name: 'Sam Okafor',
+    email: 'employee@nexaknow.demo',
     role: 'employee',
     department: 'Operations',
   },
@@ -56,8 +62,8 @@ export function Login() {
       <Button type="submit">Sign in</Button>
 
       <p className="text-sm text-faint">
-        Demo accounts: sarah.k@company.com (Finance manager) or
-        tom.b@company.com (Operations employee). Any password.
+        Demo accounts: admin@nexaknow.demo, manager@nexaknow.demo,
+        employee@nexaknow.demo. Any password.
       </p>
     </form>
   )

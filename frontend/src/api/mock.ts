@@ -1,4 +1,4 @@
-import type { Answer, Asker, CopilotApi } from './types'
+import type { Answer, Asker, CopilotApi, Document } from './types'
 
 /**
  * Stand-in for the backend until SCRUM-6 lands.
@@ -33,13 +33,11 @@ export const mockApi: CopilotApi = {
     }
 
     if (topic.includes('salary') || topic.includes('leave')) {
-      if (asker.role !== 'admin') {
-        return {
-          text: "You don't have access to any documents covering that topic.",
-          citations: [],
-          denied: true,
-          deniedReason: 'Requires HR access',
-        }
+      return {
+        text: "You don't have access to any documents covering that topic.",
+        citations: [],
+        denied: true,
+        deniedReason: 'Requires HR access',
       }
     }
 
@@ -48,5 +46,23 @@ export const mockApi: CopilotApi = {
       citations: [{ id: '1', document: 'Employee Handbook.pdf', page: 'p. 3' }],
       denied: false,
     }
+  },
+
+  async listDocuments(asker: Asker): Promise<Document[]> {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+
+    const all: Document[] = [
+      { id: '1', name: 'Employee Handbook.pdf', department: 'All', sensitivity: 'general', accessible: true },
+      { id: '2', name: 'Security Policy.pdf', department: 'All', sensitivity: 'general', accessible: true },
+      { id: '3', name: 'Q3 Budget Report.pdf', department: 'Finance', sensitivity: 'confidential', accessible: true },
+      { id: '4', name: 'Infrastructure Plan 2026.docx', department: 'IT', sensitivity: 'internal', accessible: true },
+      { id: '5', name: 'Operations Runbook.pdf', department: 'Operations', sensitivity: 'internal', accessible: true },
+    ]
+
+    // Mirrors the backend rule: general is open to all; otherwise the asker's
+    // department must match. Restricted documents are never sent to the client.
+    return all.filter(
+      (d) => d.sensitivity === 'general' || d.department === asker.department
+    )
   },
 }

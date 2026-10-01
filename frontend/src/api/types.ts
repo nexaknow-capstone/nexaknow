@@ -20,4 +20,14 @@ export type Asker = {
 
 export type CopilotApi = {
   ask(question: string, asker: Asker): Promise<Answer>
+  listDocuments(asker: Asker): Promise<Document[]>
+}
+
+export type Document = {
+  id: string
+  name: string
+  department: string
+  sensitivity: 'general' | 'internal' | 'confidential'
+  /** Whether this asker can open it. The backend decides; the UI only shows. */
+  accessible: boolean
 }

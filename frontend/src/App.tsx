@@ -1,11 +1,16 @@
+import { useState } from 'react'
 import { useAuth } from './auth/AuthContext'
 import { Login } from './screens/Login'
 import { Chat } from './screens/Chat'
+import { Documents } from './screens/Documents'
 import { Button } from './components/Button'
 import { RoleBadge } from './components/RoleBadge'
 
+type Screen = 'chat' | 'documents'
+
 function App() {
   const { user, signOut } = useAuth()
+  const [screen, setScreen] = useState<Screen>('chat')
 
   return (
     <div className="min-h-screen bg-paper text-ink p-8">
@@ -17,9 +22,9 @@ function App() {
           <p className="text-muted mt-1">Secure Enterprise AI Copilot</p>
         </div>
 
-                {user && (
+        {user && (
           <div className="flex items-center gap-4">
-                        <div className="rounded-md border border-line bg-white px-4 py-2">
+            <div className="rounded-md border border-line bg-white px-4 py-2">
               <p className="font-semibold">{user.name}</p>
               <div className="mt-1 flex items-center gap-2">
                 <RoleBadge role={user.role} />
@@ -33,7 +38,24 @@ function App() {
         )}
       </header>
 
-      {user ? <Chat /> : <Login />}
+      {user && (
+        <nav aria-label="Main" className="mb-6 flex gap-2">
+          <Button
+            variant={screen === 'chat' ? 'primary' : 'secondary'}
+            onClick={() => setScreen('chat')}
+          >
+            Chat
+          </Button>
+          <Button
+            variant={screen === 'documents' ? 'primary' : 'secondary'}
+            onClick={() => setScreen('documents')}
+          >
+            Documents
+          </Button>
+        </nav>
+      )}
+
+      {!user ? <Login /> : screen === 'chat' ? <Chat /> : <Documents />}
     </div>
   )
 }
