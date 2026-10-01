@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { mockApi } from '../api/mock'
 import type { Document } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 
 export function Documents() {
   const { user } = useAuth()

@@ -1,21 +1,5 @@
-import { createContext, useContext, useState } from 'react'
-
-export type Role = 'admin' | 'manager' | 'employee'
-
-export type User = {
-  name: string
-  email: string
-  role: Role
-  department: string
-}
-
-type AuthValue = {
-  user: User | null
-  signIn: (user: User) => void
-  signOut: () => void
-}
-
-const AuthContext = createContext<AuthValue | null>(null)
+import { useState } from 'react'
+import { AuthContext, type User } from './context'
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
@@ -27,10 +11,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       {children}
     </AuthContext.Provider>
   )
-}
-
-export function useAuth() {
-  const value = useContext(AuthContext)
-  if (!value) throw new Error('useAuth must be used inside AuthProvider')
-  return value
 }

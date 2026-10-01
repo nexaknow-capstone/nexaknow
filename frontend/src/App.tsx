@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useAuth } from './auth/AuthContext'
+import { useAuth } from './auth/useAuth'
 import { Login } from './screens/Login'
 import { Chat } from './screens/Chat'
 import { Documents } from './screens/Documents'

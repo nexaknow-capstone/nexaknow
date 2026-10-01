@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Button } from '../components/Button'
 import { RoleBadge } from '../components/RoleBadge'
-import { useAuth, type Role, type User } from '../auth/AuthContext'
-
+import { useAuth } from '../auth/useAuth'
+import type { Role, User } from '../auth/context'
 const INITIAL_USERS: User[] = [
   { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'admin', department: 'IT' },
   { name: 'Priya Nair', email: 'manager@nexaknow.demo', role: 'manager', department: 'Finance' },

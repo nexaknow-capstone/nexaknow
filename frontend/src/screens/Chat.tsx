@@ -4,7 +4,7 @@ import { LiveRegion } from '../components/LiveRegion'
 import { RestrictedChip } from '../components/RestrictedChip'
 import { mockApi } from '../api/mock'
 import type { Answer } from '../api/types'
-import { useAuth } from '../auth/AuthContext'
+import { useAuth } from '../auth/useAuth'
 
 type Message =
   | { role: 'user'; text: string }
