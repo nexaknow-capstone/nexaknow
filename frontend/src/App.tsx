@@ -8,7 +8,9 @@ function App() {
 
   return (
     <div className="min-h-screen bg-paper text-ink p-8">
-      <h1 className="text-3xl font-bold text-brand">NexaKnow</h1>
+      <h1 className="font-wordmark text-4xl font-bold text-brand tracking-tight">
+  NexaKnow
+</h1>
       <p className="text-muted mt-2">Secure Enterprise AI Copilot</p>
 
       <div className="mt-8 flex flex-col gap-4 max-w-sm">

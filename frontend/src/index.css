@@ -6,13 +6,14 @@
   --color-muted: #5A6B7B;
   --color-faint: #66757F;
   --color-line: #7F8D9C;
-  --color-brand: #1B4D6B;
-  --color-brand-soft: #E8F0F4;
+    --color-brand: #0D5C4B;
+    --color-brand-soft: #E3EFEB;
   --color-focus: #8A4B00;
   --color-deny: #B23A48;
   --color-ok: #1F7A5C;
   --color-warn: #8A5300;
   --color-paper: #F7F8FA;
+    --font-wordmark: "Space Grotesk", system-ui, sans-serif;
 }
 
 :focus-visible {
