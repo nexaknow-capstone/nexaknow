@@ -11,31 +11,84 @@ The backend is a **Modular Monolith** built with **Hexagonal Architecture
 applies the Architecture Rules in AGENTS.md and the Master Product
 Specification; it does not add new ones.
 
+## Frontend and backend boundary
+
+| Frontend (React + TypeScript) | Backend (FastAPI) |
+|---|---|
+| Presentation and UI state | Authentication (with Clerk) and authorization |
+| User interaction | RBAC and access policies |
+| Client-side form feedback | Business rules |
+| Calling backend APIs | Authoritative validation |
+| | Data access and security enforcement |
+
+- The frontend is never the security boundary.
+- The frontend may show or hide UI based on known state, but the
+  backend independently verifies every permission and business rule
+  on every request.
+- Do not duplicate authoritative business or authorization logic in the
+  frontend. Client-side form feedback is a convenience; the backend
+  validation is the one that counts.
+- In the backend architecture, the frontend is an external client: it
+  talks only to inbound adapters (the API), never to use cases,
+  domain code or the database directly. The frontend's own feature
+  modules (auth, chat, documents, users, permissions, audit, reports)
+  keep business rules and security decisions out of UI components
+  (spec 22).
+
 ## Module-first layout
 
-Each business module owns its own four layers:
+The backend is organized by module, with tests kept separate:
 
 ```
-backend/app/
-├── modules/
-│   ├── identity_access/
-│   │   ├── domain/
-│   │   ├── application/
-│   │   ├── adapters/
-│   │   │   ├── inbound/      # e.g. FastAPI routes
-│   │   │   └── outbound/     # e.g. persistence, external providers
-│   │   └── infrastructure/
-│   ├── documents/
-│   ├── knowledge_rag/
-│   ├── ai_assistant/
-│   ├── audit/
-│   ├── administration/
-│   └── shared/
-└── main.py                   # entry point and composition root
+backend/
+├── src/
+│   └── app/
+│       ├── shared/
+│       ├── identity/
+│       ├── documents/
+│       ├── knowledge/
+│       ├── ai/
+│       ├── audit/
+│       └── administration/
+└── tests/
+    ├── identity/
+    ├── documents/
+    ├── knowledge/
+    ├── ai/
+    ├── audit/
+    └── administration/
 ```
+
+| Folder | Specification module |
+|---|---|
+| `identity/` | Identity & Access |
+| `documents/` | Documents |
+| `knowledge/` | Knowledge / RAG |
+| `ai/` | AI Assistant |
+| `audit/` | Audit |
+| `administration/` | Administration |
+| `shared/` | Shared |
+
+When a module is implemented, it gets its own four layers. Create them
+then, not in advance:
+
+```
+backend/src/app/documents/
+├── domain/
+├── application/
+├── adapters/
+│   ├── inbound/      # e.g. FastAPI routes
+│   └── outbound/     # e.g. persistence, external providers
+└── infrastructure/
+```
+
+The specification's `main.py` (entry point and composition root) is
+added when the backend application is set up.
 
 Module-first is the structure confirmed by the developer. It should be
 recorded in `docs/decisions/`; until then, follow it as stated here.
+Tests live under `backend/tests/<module>/`
+(`docs/decisions/0001-test-location.md`).
 
 **Pick the module first.** Use the module responsibilities in the
 specification (Architecture Principles and Boundaries). Do not create a
@@ -46,8 +99,8 @@ for convenience.
 **Crossing modules.** A module uses another module only through that
 module's application layer (its use cases or the ports it exposes).
 Never import another module's domain internals, adapters or database
-tables. For example, Knowledge / RAG asks Identity & Access for an
-authorization decision; it does not read permission tables itself.
+tables. For example, `knowledge` asks `identity` for an authorization
+decision; it does not read permission tables itself.
 
 ## Dependency direction
 
@@ -178,7 +231,7 @@ Default to the simplest placement that respects the layers.
 ## Example: approve a document
 
 ```python
-# documents/domain/document.py: business rule, no I/O
+# backend/src/app/documents/domain/document.py: business rule, no I/O
 class Document:
     def approve(self, approved_by: UserId) -> None:
         if self.status is not DocumentStatus.PENDING_APPROVAL:
@@ -187,13 +240,13 @@ class Document:
         self.approved_by = approved_by
 
 
-# documents/application/ports.py: what the use case needs
+# backend/src/app/documents/application/ports.py: what the use case needs
 class DocumentRepository(Protocol):
     def get(self, document_id: DocumentId) -> Document: ...
     def save(self, document: Document) -> None: ...
 
 
-# documents/application/approve_document.py: orchestration
+# backend/src/app/documents/application/approve_document.py: orchestration
 class ApproveDocument:
     def __init__(self, documents: DocumentRepository,
                  authorization: AuthorizationPort, audit: AuditPort):
