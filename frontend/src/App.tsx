@@ -3,10 +3,11 @@ import { useAuth } from './auth/AuthContext'
 import { Login } from './screens/Login'
 import { Chat } from './screens/Chat'
 import { Documents } from './screens/Documents'
+import { Admin } from './screens/Admin'
 import { Button } from './components/Button'
 import { RoleBadge } from './components/RoleBadge'
 
-type Screen = 'chat' | 'documents'
+type Screen = 'chat' | 'documents' | 'admin'
 
 function App() {
   const { user, signOut } = useAuth()
@@ -46,16 +47,34 @@ function App() {
           >
             Chat
           </Button>
+
           <Button
             variant={screen === 'documents' ? 'primary' : 'secondary'}
             onClick={() => setScreen('documents')}
           >
             Documents
           </Button>
+
+          {user.role === 'admin' && (
+            <Button
+              variant={screen === 'admin' ? 'primary' : 'secondary'}
+              onClick={() => setScreen('admin')}
+            >
+              Admin
+            </Button>
+          )}
         </nav>
       )}
 
-      {!user ? <Login /> : screen === 'chat' ? <Chat /> : <Documents />}
+      {!user ? (
+        <Login />
+      ) : screen === 'chat' ? (
+        <Chat />
+      ) : screen === 'documents' ? (
+        <Documents />
+      ) : (
+        <Admin />
+      )}
     </div>
   )
 }
