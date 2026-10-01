@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "new-feature": {
+      "source": "michaelshimeles/skills",
+      "sourceType": "github",
+      "skillPath": "new-feature/SKILL.md",
+      "computedHash": "422d27db7bcda9b51f61e552c1c7d4d5e1c26a2ad69e68d75be125f65b53a275"
+    }
+  }
+}
