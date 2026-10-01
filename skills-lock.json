@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "code-structure": {
+      "source": "michaelshimeles/skills",
+      "sourceType": "github",
+      "skillPath": "code-structure/SKILL.md",
+      "computedHash": "55ffe6d28e901456134714541a6175313305f5579b3692837add0ac3ebd14ee1"
+    },
     "new-feature": {
       "source": "michaelshimeles/skills",
       "sourceType": "github",
