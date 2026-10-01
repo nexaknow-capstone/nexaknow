@@ -1,15 +1,9 @@
-/** A source document backing an answer. */
 export type Citation = {
   id: string
   document: string
   page: string
 }
 
-/**
- * The result of asking a question.
- * A denial is a normal outcome, not an error — permission rules working
- * correctly is expected behaviour in this system.
- */
 export type Answer = {
   text: string
   citations: Citation[]
@@ -17,6 +11,13 @@ export type Answer = {
   deniedReason?: string
 }
 
+/** What the caller knows about the asker. The backend re-derives this from
+ *  the session token — it is never trusted from the client. */
+export type Asker = {
+  role: string
+  department: string
+}
+
 export type CopilotApi = {
-  ask(question: string): Promise<Answer>
+  ask(question: string, asker: Asker): Promise<Answer>
 }

@@ -2,6 +2,7 @@ import { useAuth } from './auth/AuthContext'
 import { Login } from './screens/Login'
 import { Chat } from './screens/Chat'
 import { Button } from './components/Button'
+import { RoleBadge } from './components/RoleBadge'
 
 function App() {
   const { user, signOut } = useAuth()
@@ -18,11 +19,12 @@ function App() {
 
                 {user && (
           <div className="flex items-center gap-4">
-            <div className="rounded-md border border-line bg-white px-4 py-2">
+                        <div className="rounded-md border border-line bg-white px-4 py-2">
               <p className="font-semibold">{user.name}</p>
-              <p className="text-sm text-muted capitalize">
-                {user.role} · {user.department}
-              </p>
+              <div className="mt-1 flex items-center gap-2">
+                <RoleBadge role={user.role} />
+                <span className="text-sm text-muted">{user.department}</span>
+              </div>
             </div>
             <Button variant="secondary" onClick={signOut}>
               Sign out

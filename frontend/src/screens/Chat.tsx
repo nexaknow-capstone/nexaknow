@@ -4,6 +4,7 @@ import { LiveRegion } from '../components/LiveRegion'
 import { RestrictedChip } from '../components/RestrictedChip'
 import { mockApi } from '../api/mock'
 import type { Answer } from '../api/types'
+import { useAuth } from '../auth/AuthContext'
 
 type Message =
   | { role: 'user'; text: string }
@@ -13,11 +14,15 @@ export function Chat() {
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState(false)
   const [draft, setDraft] = useState('')
+    const { user } = useAuth()
 
   async function send(question: string) {
     setMessages((m) => [...m, { role: 'user', text: question }])
     setPending(true)
-    const answer = await mockApi.ask(question)
+        const answer = await mockApi.ask(question, {
+      role: user?.role ?? 'employee',
+      department: user?.department ?? '',
+    })
     setMessages((m) => [...m, { role: 'assistant', answer }])
     setPending(false)
   }
