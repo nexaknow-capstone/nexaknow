@@ -1,0 +1,92 @@
+name: CI - Frontend Build, Test & Push to ECR
+
+on:
+  push:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-test:
+    name: Lint, Audit & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint Dockerfile (Hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          format: json
+          output-file: hadolint-report.json
+          no-fail: true
+
+      - name: Upload Hadolint report
+        uses: actions/upload-artifact@v4
+        with:
+          name: hadolint-report-frontend-${{ github.run_number }}
+          path: frontend/hadolint-report.json
+          retention-days: 30
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test --if-present
+
+      - name: Security audit
+        run: npm audit --audit-level=high
+
+      - name: Type-check and build
+        run: npm run build
+
+      - name: Docker build check (no push)
+        if: github.ref != 'refs/heads/main'
+        working-directory: .
+        run: docker build -t nexaknow-frontend:check ./frontend
+
+  push-image:
+    name: Build & Push Docker Image
+    needs: build-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-southeast-2
+      ECR_REPO:
+
+
+
+
+:
