@@ -1,0 +1,36 @@
+# Manager: runs every frontend check; pushes to ECR only if ALL of them pass.
+name: Frontend CI
+
+on:
+  push:
+    paths: ['frontend/**']
+  pull_request:
+    branches: [main]
+    paths: ['frontend/**']
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    uses: ./.github/workflows/shared-secret-scan.yml
+  docker-lint:
+    uses: ./.github/workflows/shared-docker-lint.yml
+    with:
+      dockerfile: frontend/Dockerfile
+  dependency-scan:
+    uses: ./.github/workflows/frontend-dependency-scan.yml
+  code-quality:
+    uses: ./.github/workflows/frontend-code-quality.yml
+  build-check:
+    uses: ./.github/workflows/frontend-build-check.yml
+
+  build-push:
+    needs: [secret-scan, docker-lint, dependency-scan, code-quality, build-check]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/shared-build-push.yml
+    with:
+      context: ./frontend
+      ecr_repo: nexaknow-frontend
