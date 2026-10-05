@@ -2,16 +2,17 @@ FROM python:3.13-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
+# psycopg[binary] ships its own libpq, so no apt packages are needed.
 
 COPY pyproject.toml .
 COPY src ./src
 COPY migrations ./migrations
 COPY alembic.ini .
 
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir . \
+    && useradd --create-home --uid 10001 appuser
+
+USER appuser
 
 EXPOSE 8000
 

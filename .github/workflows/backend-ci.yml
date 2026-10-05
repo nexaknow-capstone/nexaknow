@@ -1,112 +1,31 @@
+# Manager file: runs every check, and pushes to ECR only if ALL of them pass.
 name: Backend CI
 
 on:
   push:
-    paths: ['backend/**', '.github/workflows/backend-ci.yml']
+    paths: ['backend/**', '.github/workflows/backend-*.yml']
   pull_request:
     branches: [main]
-    paths: ['backend/**', '.github/workflows/backend-ci.yml']
+    paths: ['backend/**', '.github/workflows/backend-*.yml']
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
+  secret-scan:
+    uses: ./.github/workflows/backend-secret-scan.yml
+  dependency-scan:
+    uses: ./.github/workflows/backend-dependency-scan.yml
+  code-quality:
+    uses: ./.github/workflows/backend-code-quality.yml
+  docker-lint:
+    uses: ./.github/workflows/backend-docker-lint.yml
   test:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    services:
-      postgres:
-        image: pgvector/pgvector:pg17
-        env:
-          POSTGRES_USER: nexaknow
-          POSTGRES_PASSWORD: ci_test_password
-          POSTGRES_DB: nexaknow_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U nexaknow -d nexaknow_test"
-          --health-interval 5s --health-retries 10
-    env:
-      DATABASE_URL: postgresql+psycopg://nexaknow:ci_test_password@localhost:5432/nexaknow_test
-      TEST_DATABASE_URL: postgresql+psycopg://nexaknow:ci_test_password@localhost:5432/nexaknow_test
-      CLERK_SECRET_KEY: sk_test_ci_placeholder
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Gitleaks
-        run: |
-          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
-          sudo mv gitleaks /usr/local/bin/
-      - name: Secret scan
-        run: gitleaks detect --source=.. --no-banner
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-          cache-dependency-path: backend/pyproject.toml
-      - run: pip install -e ".[dev]"
-      - run: alembic upgrade head
-      - run: pytest -v
+    uses: ./.github/workflows/backend-test.yml
 
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    env:
-      AWS_REGION: ap-southeast-2
-      ECR_REPO: nexaknow-backend
-    steps:
-      - uses: actions/checkout@v4
-      - id: tag
-        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          load: true
-          tags: ${{ env.ECR_REPO }}:${{ steps.tag.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Cache Trivy vulnerability DB
-        uses: actions/cache@v4
-        with:
-          path: .trivy-cache
-          key: trivy-db-${{ github.run_id }}
-          restore-keys: trivy-db-
-
-      - name: Scan image (Trivy)
-        id: trivy1
-        uses: aquasecurity/trivy-action@master
-        env:
-          TRIVY_CACHE_DIR: .trivy-cache
-        with:
-          image-ref: ${{ env.ECR_REPO }}:${{ steps.tag.outputs.sha }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-
-      - name: Retry scan if DB download failed
-        if: failure() && steps.trivy1.outcome == 'failure'
-        uses: aquasecurity/trivy-action@master
-        env:
-          TRIVY_CACHE_DIR: .trivy-cache
-        with:
-          image-ref: ${{ env.ECR_REPO }}:${{ steps.tag.outputs.sha }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-
-      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
-          aws-region: ${{ env.AWS_REGION }}
-      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: aws-actions/amazon-ecr-login@v2
-      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: docker/build-push-action@v6
-        with:
-          context: ./backend
-          push: true
-          tags: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPO }}:${{ steps.tag.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  build-push:
+    needs: [secret-scan, dependency-scan, code-quality, docker-lint, test]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/backend-build-push.yml
