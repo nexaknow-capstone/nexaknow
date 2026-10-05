@@ -1,0 +1,32 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.identity.adapters.inbound.api import router as identity_router
+from app.shared.infrastructure.config import get_database_url
+from app.shared.infrastructure.database import (
+    create_database_engine,
+    create_session_factory,
+)
+
+
+# runs once: creates the database engine at startup and closes its
+# connections at shutdown
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    engine = create_database_engine(get_database_url())
+    app.state.session_factory = create_session_factory(engine)
+    yield
+    engine.dispose()
+
+
+app = FastAPI(title="Secure Enterprise AI Copilot", lifespan=lifespan)
+app.include_router(identity_router)
+
+
+# lets people and tooling confirm the backend is running;
+# returns no system details
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
