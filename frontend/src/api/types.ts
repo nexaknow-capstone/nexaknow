@@ -16,6 +16,8 @@ export type Document = {
   name: string
   department: string
   sensitivity: 'general' | 'internal' | 'confidential'
+  /** Ingestion state. Only indexed documents can be retrieved in chat. */
+  status: 'processing' | 'indexed' | 'failed'
   /** Whether this asker can open it. The backend decides; the UI only shows. */
   accessible: boolean
 }
@@ -37,4 +39,13 @@ export type UploadRequest = {
 export type UploadResult = {
   id: string
   name: string
-  /**
+  /** Ingestion is asynchronous — the file is accepted before it is queryable. */
+  status: 'processing' | 'indexed' | 'failed'
+  message?: string
+}
+
+export type CopilotApi = {
+  ask(question: string, asker: Asker): Promise<Answer>
+  listDocuments(asker: Asker): Promise<Document[]>
+  uploadDocument(request: UploadRequest, asker: Asker): Promise<UploadResult>
+}

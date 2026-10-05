@@ -10,14 +10,25 @@ import type {
 /**
  * Stand-in for the backend until SCRUM-6 lands.
  *
- * The filtering here is illustrative only. In the real system, permission
+ * Filtering here is illustrative only. In the real system, permission
  * filtering happens before retrieval in the backend — the frontend is never
- * the security boundary (AGENTS.md §8).
+ * the security boundary (AGENTS.md section 8).
  */
+
+const SEEDED: Document[] = [
+  { id: '1', name: 'Employee Handbook.pdf', department: 'All', sensitivity: 'general', status: 'indexed', accessible: true },
+  { id: '2', name: 'Security Policy.pdf', department: 'All', sensitivity: 'general', status: 'indexed', accessible: true },
+  { id: '3', name: 'Q3 Budget Report.pdf', department: 'Finance', sensitivity: 'confidential', status: 'indexed', accessible: true },
+  { id: '4', name: 'Infrastructure Plan 2026.docx', department: 'IT', sensitivity: 'internal', status: 'indexed', accessible: true },
+  { id: '5', name: 'Operations Runbook.pdf', department: 'Operations', sensitivity: 'internal', status: 'indexed', accessible: true },
+]
+
+/** Uploaded this session. Resets on reload — the real store is Postgres. */
+const uploaded: Document[] = []
+
 export const mockApi: CopilotApi = {
   async ask(question: string, asker: Asker): Promise<Answer> {
     await new Promise((resolve) => setTimeout(resolve, 800))
-
     const topic = question.toLowerCase()
 
     if (topic.includes('budget') || topic.includes('revenue')) {
@@ -57,18 +68,7 @@ export const mockApi: CopilotApi = {
 
   async listDocuments(asker: Asker): Promise<Document[]> {
     await new Promise((resolve) => setTimeout(resolve, 400))
-
-    const all: Document[] = [
-      { id: '1', name: 'Employee Handbook.pdf', department: 'All', sensitivity: 'general', accessible: true },
-      { id: '2', name: 'Security Policy.pdf', department: 'All', sensitivity: 'general', accessible: true },
-      { id: '3', name: 'Q3 Budget Report.pdf', department: 'Finance', sensitivity: 'confidential', accessible: true },
-      { id: '4', name: 'Infrastructure Plan 2026.docx', department: 'IT', sensitivity: 'internal', accessible: true },
-      { id: '5', name: 'Operations Runbook.pdf', department: 'Operations', sensitivity: 'internal', accessible: true },
-    ]
-
-    // Mirrors the backend rule: general is open to all; otherwise the asker's
-    // department must match. Restricted documents are never sent to the client.
-    return all.filter(
+    return [...SEEDED, ...uploaded].filter(
       (d) => d.sensitivity === 'general' || d.department === asker.department
     )
   },
@@ -80,28 +80,36 @@ export const mockApi: CopilotApi = {
     await new Promise((resolve) => setTimeout(resolve, 1200))
 
     if (request.file.size > 10 * 1024 * 1024) {
-      return {
-        id: '',
-        name: request.file.name,
-        status: 'failed',
-        message: 'File is larger than the 10 MB limit.',
-      }
+      return { id: '', name: request.file.name, status: 'failed', message: 'File is larger than the 10 MB limit.' }
     }
 
-    // Managers cannot classify into a department they don't belong to —
-    // otherwise they could inject content into a department they can't read.
     if (asker.role !== 'admin' && request.department !== asker.department) {
       return {
         id: '',
         name: request.file.name,
         status: 'failed',
-        message: `You can only upload documents to ${asker.department}.`,
+        message: 'You can only upload documents to ' + asker.department + '.',
       }
     }
 
-    return {
+    const doc: Document = {
       id: crypto.randomUUID(),
       name: request.file.name,
+      department: request.department,
+      sensitivity: request.sensitivity,
+      status: 'processing',
+      accessible: true,
+    }
+    uploaded.push(doc)
+
+    // Stands in for the ingestion pipeline: extract, chunk, embed.
+    setTimeout(() => {
+      doc.status = 'indexed'
+    }, 5000)
+
+    return {
+      id: doc.id,
+      name: doc.name,
       status: 'processing',
       message: 'Uploaded. Indexing usually takes under a minute.',
     }

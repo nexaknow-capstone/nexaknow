@@ -10,7 +10,6 @@ export function Documents() {
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(() => {
-    setLoading(true)
     mockApi
       .listDocuments({
         role: user?.role ?? 'employee',
@@ -26,6 +25,14 @@ export function Documents() {
     load()
   }, [load])
 
+  // Poll while anything is still ingesting, so Processing becomes Indexed
+  // without the user reloading. The real backend may push this instead.
+  useEffect(() => {
+    if (!documents.some((d) => d.status === 'processing')) return
+    const timer = setInterval(load, 2000)
+    return () => clearInterval(timer)
+  }, [documents, load])
+
   return (
     <div className="flex flex-col gap-6">
       <UploadForm onUploaded={load} />
@@ -35,9 +42,7 @@ export function Documents() {
         <p className="mt-1 text-sm text-muted">
           {loading
             ? 'Loading documents…'
-            : `Showing ${documents.length} document${
-                documents.length === 1 ? '' : 's'
-              } you can access.`}
+            : 'Showing ' + documents.length + ' document' + (documents.length === 1 ? '' : 's') + ' you can access.'}
         </p>
 
         {!loading && (
@@ -46,7 +51,8 @@ export function Documents() {
               <tr className="border-b border-line">
                 <th scope="col" className="py-2 pr-4 font-semibold">Name</th>
                 <th scope="col" className="py-2 pr-4 font-semibold">Department</th>
-                <th scope="col" className="py-2 font-semibold">Sensitivity</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Sensitivity</th>
+                <th scope="col" className="py-2 font-semibold">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -54,7 +60,16 @@ export function Documents() {
                 <tr key={d.id} className="border-b border-line">
                   <td className="py-2 pr-4">{d.name}</td>
                   <td className="py-2 pr-4 text-muted">{d.department}</td>
-                  <td className="py-2 capitalize text-muted">{d.sensitivity}</td>
+                  <td className="py-2 pr-4 capitalize text-muted">{d.sensitivity}</td>
+                  <td className="py-2">
+                    {d.status === 'processing' ? (
+                      <span className="text-warn">Processing…</span>
+                    ) : d.status === 'failed' ? (
+                      <span className="text-deny">Failed</span>
+                    ) : (
+                      <span className="text-muted">Indexed</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
