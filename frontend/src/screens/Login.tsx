@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import { useAuth } from '../auth/useAuth'
-import type { User } from '../auth/AuthContext'
+import type { User } from '../auth/context'
 
 /** Demo accounts until Clerk lands. Chosen to show the RBAC contrast. */
 const DEMO_USERS: Record<string, User> = {

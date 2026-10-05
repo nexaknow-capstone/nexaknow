@@ -1,4 +1,4 @@
-import type { Role } from '../auth/AuthContext'
+import type { Role } from '../auth/context'
 
 /**
  * Admin is marked by a stronger border, not a "higher" colour —
