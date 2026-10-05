@@ -11,18 +11,6 @@ export type Answer = {
   deniedReason?: string
 }
 
-/** What the caller knows about the asker. The backend re-derives this from
- *  the session token — it is never trusted from the client. */
-export type Asker = {
-  role: string
-  department: string
-}
-
-export type CopilotApi = {
-  ask(question: string, asker: Asker): Promise<Answer>
-  listDocuments(asker: Asker): Promise<Document[]>
-}
-
 export type Document = {
   id: string
   name: string
@@ -31,3 +19,22 @@ export type Document = {
   /** Whether this asker can open it. The backend decides; the UI only shows. */
   accessible: boolean
 }
+
+/** What the caller knows about the asker. The backend re-derives this from
+ *  the session token — it is never trusted from the client. */
+export type Asker = {
+  role: string
+  department: string
+}
+
+/** What the uploader supplies alongside the file. */
+export type UploadRequest = {
+  file: File
+  department: string
+  sensitivity: 'general' | 'internal' | 'confidential'
+}
+
+export type UploadResult = {
+  id: string
+  name: string
+  /**

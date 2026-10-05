@@ -1,4 +1,11 @@
-import type { Answer, Asker, CopilotApi, Document } from './types'
+import type {
+  Answer,
+  Asker,
+  CopilotApi,
+  Document,
+  UploadRequest,
+  UploadResult,
+} from './types'
 
 /**
  * Stand-in for the backend until SCRUM-6 lands.
@@ -64,5 +71,39 @@ export const mockApi: CopilotApi = {
     return all.filter(
       (d) => d.sensitivity === 'general' || d.department === asker.department
     )
+  },
+
+  async uploadDocument(
+    request: UploadRequest,
+    asker: Asker
+  ): Promise<UploadResult> {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+
+    if (request.file.size > 10 * 1024 * 1024) {
+      return {
+        id: '',
+        name: request.file.name,
+        status: 'failed',
+        message: 'File is larger than the 10 MB limit.',
+      }
+    }
+
+    // Managers cannot classify into a department they don't belong to —
+    // otherwise they could inject content into a department they can't read.
+    if (asker.role !== 'admin' && request.department !== asker.department) {
+      return {
+        id: '',
+        name: request.file.name,
+        status: 'failed',
+        message: `You can only upload documents to ${asker.department}.`,
+      }
+    }
+
+    return {
+      id: crypto.randomUUID(),
+      name: request.file.name,
+      status: 'processing',
+      message: 'Uploaded. Indexing usually takes under a minute.',
+    }
   },
 }
