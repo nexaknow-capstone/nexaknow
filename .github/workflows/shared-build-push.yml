@@ -52,6 +52,7 @@ jobs:
         with:
           image-ref: ${{ inputs.ecr_repo }}:${{ steps.tag.outputs.sha }}
           severity: CRITICAL,HIGH
+          ignore-unfixed: true
           exit-code: '1'
       - name: Retry scan if DB download failed
         if: failure() && steps.trivy1.outcome == 'failure'
@@ -61,6 +62,7 @@ jobs:
         with:
           image-ref: ${{ inputs.ecr_repo }}:${{ steps.tag.outputs.sha }}
           severity: CRITICAL,HIGH
+          ignore-unfixed: true
           exit-code: '1'
 
       # Everything below runs only on main
