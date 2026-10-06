@@ -1,0 +1,36 @@
+# Manager: runs every backend check; pushes to ECR only if ALL of them pass.
+name: Backend CI
+
+on:
+  push:
+    paths: ['backend/**']
+  pull_request:
+    branches: [main]
+    paths: ['backend/**']
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    uses: ./.github/workflows/shared-secret-scan.yml
+  docker-lint:
+    uses: ./.github/workflows/shared-docker-lint.yml
+    with:
+      dockerfile: backend/Dockerfile
+  dependency-scan:
+    uses: ./.github/workflows/backend-dependency-scan.yml
+  code-quality:
+    uses: ./.github/workflows/backend-code-quality.yml
+  test:
+    uses: ./.github/workflows/backend-test.yml
+
+  build-push:
+    needs: [secret-scan, docker-lint, dependency-scan, code-quality, test]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/shared-build-push.yml
+    with:
+      context: ./backend
+      ecr_repo: nexaknow-backend
