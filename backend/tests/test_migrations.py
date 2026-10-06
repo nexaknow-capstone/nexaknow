@@ -1,0 +1,85 @@
+import io
+import os
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
+
+from app.audit.adapters.outbound.persistence.models import AuditEventRecord
+from app.identity.adapters.outbound.persistence.models import UserRecord
+
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+OFFLINE_URL = "postgresql+psycopg://user:password@localhost/offline"
+
+
+def alembic_config(output: io.StringIO | None = None) -> Config:
+    return Config(str(ALEMBIC_INI), output_buffer=output)
+
+
+def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
+    monkeypatch.setenv("DATABASE_URL", OFFLINE_URL)
+    output = io.StringIO()
+    getattr(command, direction)(alembic_config(output), revisions, sql=True)
+    return " ".join(output.getvalue().split())
+
+
+def test_migration_history_has_a_single_head():
+    script = ScriptDirectory.from_config(alembic_config())
+
+    assert script.get_heads() == ["0002"]
+
+
+@pytest.mark.parametrize("model", [UserRecord, AuditEventRecord])
+def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+    expected = CreateTable(model.__table__).compile(dialect=postgresql.dialect())
+
+    assert " ".join(str(expected).split()) in sql
+
+
+def test_downgrade_drops_users_table(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0001:base")
+
+    assert "DROP TABLE users" in sql
+
+
+def test_downgrade_of_0002_drops_only_audit_events(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0002:0001")
+
+    assert "DROP TABLE audit_events" in sql
+    assert "DROP TABLE users" not in sql
+
+
+# applies the migration to a real, disposable PostgreSQL database;
+# skipped unless TEST_DATABASE_URL points at one
+@pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"), reason="needs a test PostgreSQL"
+)
+def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
+    url = os.environ["TEST_DATABASE_URL"]
+    monkeypatch.setenv("DATABASE_URL", url)
+    engine = create_engine(url)
+
+    command.upgrade(alembic_config(), "head")
+    columns = {c["name"]: c for c in inspect(engine).get_columns("users")}
+    assert set(columns) == {"id", "role", "department"}
+    assert all(not column["nullable"] for column in columns.values())
+
+    audit = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("audit_events")}
+    assert audit == {
+        "id": False,
+        "occurred_at": False,
+        "actor_id": False,
+        "action": False,
+        "outcome": False,
+        "target_id": True,
+    }
+
+    command.downgrade(alembic_config(), "base")
+    assert not inspect(engine).has_table("users")
+    assert not inspect(engine).has_table("audit_events")

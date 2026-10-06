@@ -1,0 +1,22 @@
+# local development and test database (docs/decisions/0004)
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      # values come from the untracked .env file; startup fails if unset
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: nexaknow
+    ports:
+      # reachable only from this machine, never from the network
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d nexaknow"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
