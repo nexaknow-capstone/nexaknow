@@ -1,0 +1,30 @@
+# Checks for deploy/ files: runs only when deploy/ changes.
+name: Infra CI
+
+on:
+  push:
+    paths: ['deploy/**']
+  pull_request:
+    branches: [main]
+    paths: ['deploy/**']
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    uses: ./.github/workflows/shared-secret-scan.yml
+
+  compose-config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose --env-file deploy/image-tags.env -f deploy/docker-compose.yml config --quiet
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint shell scripts
+        run: shellcheck deploy/*.sh
