@@ -1,0 +1,98 @@
+# Manual deploy to the pilot EC2.
+# Run it from the Actions tab ("Run workflow"). Nothing deploys automatically.
+name: Deploy prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_tag:
+        description: "Backend image tag (7-char SHA). Leave empty to use the latest main commit."
+        required: false
+        default: ""
+
+permissions:
+  id-token: write   # OIDC
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  DEPLOY_BUCKET: nexaknow-deploy-663505294237
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick backend tag
+        id: tag
+        run: |
+          TAG="${{ inputs.backend_tag }}"
+          if [ -z "$TAG" ]; then TAG="$(git rev-parse --short=7 HEAD)"; fi
+          echo "backend_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Deploying backend tag: $TAG"
+
+      - name: Write image-tags.env
+        run: |
+          cat > deploy/image-tags.env <<TAGS
+          # Written by deploy-prod workflow run ${{ github.run_id }}
+          BACKEND_TAG=${{ steps.tag.outputs.backend_tag }}
+          FRONTEND_TAG=none
+          TAGS
+          cat deploy/image-tags.env
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload deploy/ to S3
+        run: aws s3 cp deploy/ "s3://${DEPLOY_BUCKET}/deploy/" --recursive
+
+      - name: Run deploy on EC2 via SSM
+        id: ssm
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --document-name AWS-RunShellScript \
+            --targets "Key=tag:Project,Values=nexaknow" \
+            --comment "deploy ${{ steps.tag.outputs.backend_tag }} (run ${{ github.run_id }})" \
+            --parameters 'commands=[
+              "set -euo pipefail",
+              "mkdir -p /opt/nexaknow/deploy",
+              "aws s3 cp s3://nexaknow-deploy-663505294237/deploy/ /opt/nexaknow/deploy/ --recursive --region ap-southeast-2",
+              "chmod +x /opt/nexaknow/deploy/start.sh /opt/nexaknow/deploy/dc.sh",
+              "cd /opt/nexaknow/deploy && ./start.sh",
+              "sleep 15",
+              "curl -sf http://localhost:8000/health"
+            ]' \
+            --query 'Command.CommandId' --output text)
+          echo "cmd_id=$CMD_ID" >> "$GITHUB_OUTPUT"
+          echo "SSM command: $CMD_ID"
+
+      - name: Wait for EC2 result
+        run: |
+          CMD_ID="${{ steps.ssm.outputs.cmd_id }}"
+          for i in $(seq 1 30); do
+            sleep 10
+            INV=$(aws ssm list-command-invocations --command-id "$CMD_ID" --details \
+              --query 'CommandInvocations[0].Status' --output text 2>/dev/null || echo Pending)
+            echo "[$i] status: $INV"
+            case "$INV" in
+              Success)
+                aws ssm list-command-invocations --command-id "$CMD_ID" --details \
+                  --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text | tail -40
+                exit 0 ;;
+              Failed|Cancelled|TimedOut)
+                echo "--- EC2 output ---"
+                aws ssm list-command-invocations --command-id "$CMD_ID" --details \
+                  --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text | tail -60
+                exit 1 ;;
+            esac
+          done
+          echo "Timed out waiting for SSM result"; exit 1
