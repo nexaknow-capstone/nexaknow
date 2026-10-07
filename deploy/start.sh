@@ -12,9 +12,11 @@ get_param() {
     --region "$REGION" --query Parameter.Value --output text
 }
 
-export POSTGRES_PASSWORD="$(get_param db_password)"
-export CLERK_SECRET_KEY="$(get_param clerk_secret_key)"
-export OPENAI_API_KEY="$(get_param openai_api_key)"
+# Assign first, export after: if aws fails, set -e stops the script here
+POSTGRES_PASSWORD="$(get_param db_password)"
+CLERK_SECRET_KEY="$(get_param clerk_secret_key)"
+OPENAI_API_KEY="$(get_param openai_api_key)"
+export POSTGRES_PASSWORD CLERK_SECRET_KEY OPENAI_API_KEY
 
 # Stop here if a secret came back empty
 for v in POSTGRES_PASSWORD CLERK_SECRET_KEY; do
@@ -22,7 +24,8 @@ for v in POSTGRES_PASSWORD CLERK_SECRET_KEY; do
 done
 
 # URL-encode the DB password so special characters cannot break DATABASE_URL
-export DB_PASSWORD_URLENC="$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe=""))')"
+DB_PASSWORD_URLENC="$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe=""))')"
+export DB_PASSWORD_URLENC
 
 aws ecr get-login-password --region "$REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY" > /dev/null
