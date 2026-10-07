@@ -1,0 +1,71 @@
+# NexaKnow pilot stack.
+# Start/update: sudo ./start.sh   (loads secrets from Parameter Store)
+# Look around:  sudo ./dc.sh ps | logs backend | exec ...
+name: nexaknow
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://nexaknow:${DB_PASSWORD_URLENC:-}@postgres:5432/nexaknow
+  CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+  CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-http://localhost}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: nexaknow
+      POSTGRES_DB: nexaknow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexaknow -d nexaknow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+
+  migrate:
+    image: ${REGISTRY:-663505294237.dkr.ecr.ap-southeast-2.amazonaws.com}/nexaknow-backend:${BACKEND_TAG:-missing}
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    image: ${REGISTRY:-663505294237.dkr.ecr.ap-southeast-2.amazonaws.com}/nexaknow-backend:${BACKEND_TAG:-missing}
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:8000:8000"   # host-only, for curl tests; not reachable from outside
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    mem_limit: 512m
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["frontend"]      # off until the frontend image exists in ECR
+    image: ${REGISTRY:-663505294237.dkr.ecr.ap-southeast-2.amazonaws.com}/nexaknow-frontend:${FRONTEND_TAG:-none}
+    ports:
+      - "80:8080"               # the only public door
+    depends_on:
+      - backend
+    mem_limit: 128m
+    restart: unless-stopped
+
+  job-worker:
+    image: busybox:1.36
+    command: ["sh", "-c", "echo 'job-worker placeholder (spec section 20)'; sleep infinity"]
+    mem_limit: 32m
+    restart: unless-stopped
+
+volumes:
+  pgdata:
