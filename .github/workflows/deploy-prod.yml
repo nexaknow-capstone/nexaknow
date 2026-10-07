@@ -63,7 +63,7 @@ jobs:
             --targets "Key=tag:Project,Values=nexaknow" \
             --comment "deploy ${{ steps.tag.outputs.backend_tag }} (run ${{ github.run_id }})" \
             --parameters 'commands=[
-              "set -euo pipefail",
+              "set -eu",
               "mkdir -p /opt/nexaknow/deploy",
               "aws s3 cp s3://nexaknow-deploy-663505294237/deploy/ /opt/nexaknow/deploy/ --recursive --region ap-southeast-2",
               "chmod +x /opt/nexaknow/deploy/start.sh /opt/nexaknow/deploy/dc.sh",
