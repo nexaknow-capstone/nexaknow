@@ -67,5 +67,81 @@ services:
     mem_limit: 32m
     restart: unless-stopped
 
+  # ---------------- Monitoring (the wall TV and its helpers) ----------------
+
+  prometheus:                   # meter reader: collects numbers every 15s
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+
+  node-exporter:                # building meter: CPU, RAM, disk of the EC2
+    image: prom/node-exporter:v1.9.1
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    mem_limit: 64m
+    restart: unless-stopped
+
+  cadvisor:                     # CCTV per station: CPU/RAM of every container
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    command: ["--docker_only=true", "--housekeeping_interval=30s"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    mem_limit: 128m
+    restart: unless-stopped
+
+  loki:                         # the diary: stores logs for 7 days
+    image: grafana/loki:3.5.0
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    mem_limit: 384m
+    restart: unless-stopped
+
+  alloy:                        # diary writer: reads container logs via the Docker socket
+    image: grafana/alloy:v1.20.1
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # trade-off: socket access = powerful; host-only, no ports
+    depends_on:
+      - loki
+    mem_limit: 256m
+    restart: unless-stopped
+
+  grafana:                      # the wall TV
+    image: grafana/grafana:12.0.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"   # host-only; reach it later via SSM tunnel or the ALB
+    depends_on:
+      - prometheus
+      - loki
+    mem_limit: 256m
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  promdata:
+  lokidata:
+  grafanadata:

@@ -1,0 +1,24 @@
+# Prometheus: which meters to read, and how often.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # Prometheus checks itself
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Whole machine: CPU, RAM, disk (node-exporter)
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # Every container: CPU, RAM, restarts (cAdvisor)
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # Later, when the backend exposes /metrics, add:
+  # - job_name: backend
+  #   static_configs:
+  #     - targets: ["backend:8000"]
