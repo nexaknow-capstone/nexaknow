@@ -2,6 +2,12 @@
 
 discovery.docker "containers" {
   host = "unix:///var/run/docker.sock"
+
+  // Only running containers: finished one-shot jobs (like migrate) have nothing new to say
+  filter {
+    name   = "status"
+    values = ["running"]
+  }
 }
 
 // Give each log line a readable label: which container, which compose service
