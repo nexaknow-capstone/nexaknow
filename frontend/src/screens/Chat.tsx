@@ -1,28 +1,47 @@
 import { useState } from 'react'
 import { Button } from '../components/Button'
 import { LiveRegion } from '../components/LiveRegion'
-import { RestrictedChip } from '../components/RestrictedChip'
-import { mockApi } from '../api/mock'
+import { mockApi, ApiError } from '../api/mock'
 import type { Answer } from '../api/types'
 import { useAuth } from '../auth/useAuth'
+
+/** Shown for any authorization failure. Deliberately says nothing about why,
+ *  which department owns the material, or whether a document exists. */
+const DENIED = 'I don\u2019t have the information required to answer this question.'
 
 type Message =
   | { role: 'user'; text: string }
   | { role: 'assistant'; answer: Answer }
 
 export function Chat() {
+  const { user } = useAuth()
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState(false)
   const [draft, setDraft] = useState('')
-    const { user } = useAuth()
 
   async function send(question: string) {
     setMessages((m) => [...m, { role: 'user', text: question }])
     setPending(true)
-        const answer = await mockApi.ask(question, {
+
+    const asker = {
       role: user?.role ?? 'employee',
       department: user?.department ?? '',
-    })
+    }
+
+    let answer: Answer
+    try {
+      answer = await mockApi.ask(question, asker)
+    } catch (err) {
+      const denied = err instanceof ApiError && err.status === 403
+      answer = {
+        text: denied
+          ? DENIED
+          : 'Something went wrong. Please try again.',
+        citations: [],
+        denied,
+      }
+    }
+
     setMessages((m) => [...m, { role: 'assistant', answer }])
     setPending(false)
   }
@@ -44,11 +63,6 @@ export function Chat() {
                 key={i}
                 className="w-fit max-w-lg rounded-md border border-line bg-white px-4 py-3"
               >
-                {m.answer.denied && (
-                  <div className="mb-2">
-                    <RestrictedChip detail={m.answer.deniedReason} />
-                  </div>
-                )}
                 <p>{m.answer.text}</p>
 
                 {m.answer.citations.length > 0 && (

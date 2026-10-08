@@ -9,7 +9,7 @@ const DEMO_USERS: Record<string, User> = {
   'admin@nexaknow.demo': {
     name: 'Alex Chen',
     email: 'admin@nexaknow.demo',
-    role: 'admin',
+    role: 'super_admin',
     department: 'IT',
   },
   'manager@nexaknow.demo': {

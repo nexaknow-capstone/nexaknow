@@ -8,7 +8,6 @@ export type Answer = {
   text: string
   citations: Citation[]
   denied: boolean
-  deniedReason?: string
 }
 
 export type Document = {
@@ -16,20 +15,18 @@ export type Document = {
   name: string
   department: string
   sensitivity: 'general' | 'internal' | 'confidential'
-  /** Ingestion state. Only indexed documents can be retrieved in chat. */
   status: 'processing' | 'indexed' | 'failed'
-  /** Whether this asker can open it. The backend decides; the UI only shows. */
-  accessible: boolean
+  deletedBy?: string
+  deletedAt?: string
+  purgeAt?: string
 }
 
-/** What the caller knows about the asker. The backend re-derives this from
- *  the session token — it is never trusted from the client. */
 export type Asker = {
   role: string
   department: string
+  name?: string
 }
 
-/** What the uploader supplies alongside the file. */
 export type UploadRequest = {
   file: File
   department: string
@@ -39,7 +36,6 @@ export type UploadRequest = {
 export type UploadResult = {
   id: string
   name: string
-  /** Ingestion is asynchronous — the file is accepted before it is queryable. */
   status: 'processing' | 'indexed' | 'failed'
   message?: string
 }
@@ -47,5 +43,9 @@ export type UploadResult = {
 export type CopilotApi = {
   ask(question: string, asker: Asker): Promise<Answer>
   listDocuments(asker: Asker): Promise<Document[]>
+  listDeletedDocuments(asker: Asker): Promise<Document[]>
   uploadDocument(request: UploadRequest, asker: Asker): Promise<UploadResult>
+  deleteDocument(id: string, asker: Asker): Promise<void>
+  restoreDocument(id: string, asker: Asker): Promise<void>
+  purgeDocument(id: string, asker: Asker): Promise<void>
 }

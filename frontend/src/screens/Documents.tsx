@@ -1,58 +1,140 @@
 import { useCallback, useEffect, useState } from 'react'
-import { mockApi } from '../api/mock'
+import { mockApi, ApiError, RETENTION_DAYS } from '../api/mock'
 import type { Document } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { UploadForm } from '../components/UploadForm'
+import { Button } from '../components/Button'
+
+type View = 'active' | 'deleted'
+
+function formatDate(iso?: string) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleDateString('en-AU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+}
 
 export function Documents() {
   const { user } = useAuth()
+  const [view, setView] = useState<View>('active')
   const [documents, setDocuments] = useState<Document[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<Document | null>(null)
+
+  const asker = {
+    role: user?.role ?? 'employee',
+    department: user?.department ?? '',
+    name: user?.name,
+  }
+
+  const canManage = user?.role !== 'employee'
+  const canPurge = user?.role === 'super_admin'
 
   const load = useCallback(() => {
-    mockApi
-      .listDocuments({
-        role: user?.role ?? 'employee',
-        department: user?.department ?? '',
-      })
+    setError(null)
+    const request =
+      view === 'active'
+        ? mockApi.listDocuments(asker)
+        : mockApi.listDeletedDocuments(asker)
+
+    request
       .then((docs) => {
         setDocuments(docs)
         setLoading(false)
       })
-  }, [user])
+      .catch((err) => {
+        setError(
+          err instanceof ApiError && err.status === 403
+            ? 'You do not have permission to view this.'
+            : 'Could not load documents. Please try again.'
+        )
+        setDocuments([])
+        setLoading(false)
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, view])
 
   useEffect(() => {
     load()
   }, [load])
 
-  // Poll while anything is still ingesting, so Processing becomes Indexed
-  // without the user reloading. The real backend may push this instead.
   useEffect(() => {
     if (!documents.some((d) => d.status === 'processing')) return
     const timer = setInterval(load, 2000)
     return () => clearInterval(timer)
   }, [documents, load])
 
+  async function remove(doc: Document) {
+    setConfirming(null)
+    await mockApi.deleteDocument(doc.id, asker)
+    load()
+  }
+
+  async function restore(doc: Document) {
+    await mockApi.restoreDocument(doc.id, asker)
+    load()
+  }
+
+  async function purge(doc: Document) {
+    await mockApi.purgeDocument(doc.id, asker)
+    load()
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <UploadForm onUploaded={load} />
+      {view === 'active' && <UploadForm onUploaded={load} />}
 
       <div>
         <h2 className="text-xl font-semibold">Knowledge base</h2>
-        <p className="mt-1 text-sm text-muted">
-          {loading
-            ? 'Loading documents…'
-            : 'Showing ' + documents.length + ' document' + (documents.length === 1 ? '' : 's') + ' you can access.'}
-        </p>
 
-        {!loading && (
-          <table className="mt-4 w-full max-w-3xl border-collapse text-left text-sm">
+        <div role="tablist" aria-label="Document views" className="mt-3 flex gap-2">
+          <Button
+            variant={view === 'active' ? 'primary' : 'secondary'}
+            onClick={() => { setLoading(true); setView('active') }}
+          >
+            Active
+          </Button>
+          {canManage && (
+            <Button
+              variant={view === 'deleted' ? 'primary' : 'secondary'}
+              onClick={() => { setLoading(true); setView('deleted') }}
+            >
+              Recycle bin
+            </Button>
+          )}
+        </div>
+
+        {loading && <p className="mt-4 text-sm text-muted">Loading documents…</p>}
+        {error && <p className="mt-4 text-sm text-deny">{error}</p>}
+
+        {!loading && !error && documents.length === 0 && (
+          <p className="mt-4 text-sm text-muted">
+            {view === 'active'
+              ? 'No documents yet. Upload one to get started.'
+              : 'Nothing in the recycle bin.'}
+          </p>
+        )}
+
+        {!loading && !error && documents.length > 0 && (
+          <table className="mt-4 w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-line">
                 <th scope="col" className="py-2 pr-4 font-semibold">Name</th>
                 <th scope="col" className="py-2 pr-4 font-semibold">Department</th>
                 <th scope="col" className="py-2 pr-4 font-semibold">Sensitivity</th>
-                <th scope="col" className="py-2 font-semibold">Status</th>
+                {view === 'active' ? (
+                  <th scope="col" className="py-2 pr-4 font-semibold">Status</th>
+                ) : (
+                  <>
+                    <th scope="col" className="py-2 pr-4 font-semibold">Deleted by</th>
+                    <th scope="col" className="py-2 pr-4 font-semibold">Deleted</th>
+                    <th scope="col" className="py-2 pr-4 font-semibold">Deletes permanently</th>
+                  </>
+                )}
+                <th scope="col" className="py-2 font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -61,14 +143,59 @@ export function Documents() {
                   <td className="py-2 pr-4">{d.name}</td>
                   <td className="py-2 pr-4 text-muted">{d.department}</td>
                   <td className="py-2 pr-4 capitalize text-muted">{d.sensitivity}</td>
+
+                  {view === 'active' ? (
+                    <td className="py-2 pr-4">
+                      {d.status === 'processing' ? (
+                        <span className="text-warn">Processing…</span>
+                      ) : d.status === 'failed' ? (
+                        <span className="text-deny">Failed</span>
+                      ) : (
+                        <span className="text-muted">Indexed</span>
+                      )}
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-2 pr-4 text-muted">{d.deletedBy}</td>
+                      <td className="py-2 pr-4 text-muted">{formatDate(d.deletedAt)}</td>
+                      <td className="py-2 pr-4 text-muted">{formatDate(d.purgeAt)}</td>
+                    </>
+                  )}
+
                   <td className="py-2">
-                    {d.status === 'processing' ? (
-                      <span className="text-warn">Processing…</span>
-                    ) : d.status === 'failed' ? (
-                      <span className="text-deny">Failed</span>
-                    ) : (
-                      <span className="text-muted">Indexed</span>
-                    )}
+                    {view === 'active'
+                      ? canManage && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirming(d)}
+                            className="text-sm text-deny underline"
+                          >
+                            Delete
+                            <span className="sr-only"> {d.name}</span>
+                          </button>
+                        )
+                      : (
+                        <span className="flex gap-3">
+                          <button
+                            type="button"
+                            onClick={() => restore(d)}
+                            className="text-sm text-brand underline"
+                          >
+                            Restore
+                            <span className="sr-only"> {d.name}</span>
+                          </button>
+                          {canPurge && (
+                            <button
+                              type="button"
+                              onClick={() => purge(d)}
+                              className="text-sm text-deny underline"
+                            >
+                              Delete permanently
+                              <span className="sr-only"> {d.name}</span>
+                            </button>
+                          )}
+                        </span>
+                      )}
                   </td>
                 </tr>
               ))}
@@ -76,6 +203,32 @@ export function Documents() {
           </table>
         )}
       </div>
+
+      {confirming && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-title"
+          className="fixed inset-0 flex items-center justify-center bg-ink/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-md border border-line bg-white p-5">
+            <h3 id="confirm-title" className="font-semibold">
+              Delete {confirming.name}?
+            </h3>
+            <p className="mt-2 text-sm text-muted">
+              It moves to the recycle bin and stops appearing in Copilot answers
+              straight away. It can be restored for {RETENTION_DAYS} days, after
+              which it is permanently removed.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button onClick={() => remove(confirming)}>Delete</Button>
+              <Button variant="secondary" onClick={() => setConfirming(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

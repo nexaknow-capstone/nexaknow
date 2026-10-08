@@ -3,7 +3,7 @@ import { RoleBadge } from '../components/RoleBadge'
 import { useAuth } from '../auth/useAuth'
 import type { Role, User } from '../auth/context'
 const INITIAL_USERS: User[] = [
-  { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'admin', department: 'IT' },
+  { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'super_admin', department: 'IT' },
   { name: 'Priya Nair', email: 'manager@nexaknow.demo', role: 'manager', department: 'Finance' },
   { name: 'Sam Okafor', email: 'employee@nexaknow.demo', role: 'employee', department: 'Operations' },
 ]
@@ -58,7 +58,7 @@ export function Admin() {
                   >
                     <option value="employee">Employee</option>
                     <option value="manager">Manager</option>
-                    <option value="admin">Admin</option>
+                    <option value="super_admin">Super Admin</option>
                   </select>
                   {isSelf && (
                     <p className="mt-1 text-xs text-faint">

@@ -1,0 +1,170 @@
+import { useState } from 'react'
+import { useAuth } from '../auth/useAuth'
+import { RoleBadge } from './RoleBadge'
+import {
+  LayoutDashboard,
+  MessageSquare,
+  FileText,
+  Users,
+  ScrollText,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react'
+
+export type Screen = 'dashboard' | 'chat' | 'documents' | 'users' | 'audit'
+
+type NavItem = {
+  id: Screen
+  label: string
+  Icon: typeof LayoutDashboard
+  adminOnly?: boolean
+}
+
+const NAV: NavItem[] = [
+  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+  { id: 'chat', label: 'Copilot', Icon: MessageSquare },
+  { id: 'documents', label: 'Documents', Icon: FileText },
+  { id: 'users', label: 'Users', Icon: Users, adminOnly: true },
+  { id: 'audit', label: 'Audit log', Icon: ScrollText, adminOnly: true },
+]
+
+export function AppShell({
+  screen,
+  onNavigate,
+  children,
+}: {
+  screen: Screen
+  onNavigate: (s: Screen) => void
+  children: React.ReactNode
+}) {
+  const { user, signOut } = useAuth()
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+
+  const items = NAV.filter((i) => !i.adminOnly || user?.role === 'super_admin')
+  const width = collapsed ? 'w-16' : 'w-60'
+
+  return (
+    <div className="flex min-h-screen bg-paper text-ink">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:border-2 focus:border-[var(--color-focus)] focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+
+      <aside
+        className={
+          'fixed inset-y-0 left-0 z-40 shrink-0 border-r border-line bg-white ' +
+          'transition-all duration-200 md:static md:translate-x-0 ' +
+          width + ' ' +
+          (mobileOpen ? 'translate-x-0' : '-translate-x-full')
+        }
+      >
+        <div className="flex items-center justify-between border-b border-line px-3 py-4">
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="font-wordmark text-xl font-bold tracking-tight text-brand">
+                NexaKnow
+              </p>
+              <p className="mt-0.5 truncate text-xs text-faint">
+                Secure Enterprise AI Copilot
+              </p>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="rounded border border-line px-2 py-1 text-xs text-muted hover:bg-paper"
+          >
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        </div>
+
+        <nav aria-label="Main" className="p-2">
+          <ul className="flex flex-col gap-0.5">
+            {items.map((item) => {
+              const current = screen === item.id
+              const Icon = item.Icon
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    aria-current={current ? 'page' : undefined}
+                    title={collapsed ? item.label : undefined}
+                    onClick={() => {
+                      onNavigate(item.id)
+                      setMobileOpen(false)
+                    }}
+                    className={
+                      'flex w-full items-center gap-3 rounded px-3 py-2 text-left text-sm ' +
+                      (collapsed ? 'justify-center ' : '') +
+                      (current
+                        ? 'bg-brand-soft font-semibold text-brand'
+                        : 'text-ink hover:bg-paper')
+                    }
+                  >
+                    <Icon size={16} aria-hidden="true" className="shrink-0" />
+                    {collapsed ? (
+                      <span className="sr-only">{item.label}</span>
+                    ) : (
+                      <span>{item.label}</span>
+                    )}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
+      </aside>
+
+      {mobileOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-30 bg-ink/30 md:hidden"
+        />
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-4 border-b border-line bg-white px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation"
+            aria-expanded={mobileOpen}
+            className="rounded border border-line px-3 py-1.5 text-sm md:hidden"
+          >
+            Menu
+          </button>
+
+          <p className="truncate text-sm font-semibold">
+            {NAV.find((i) => i.id === screen)?.label}
+          </p>
+
+          <div className="flex items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <p className="text-sm font-semibold leading-tight">{user?.name}</p>
+              <p className="text-xs text-muted">{user?.department}</p>
+            </div>
+            {user && <RoleBadge role={user.role} />}
+            <button
+              type="button"
+              onClick={signOut}
+              className="rounded border border-line px-3 py-1.5 text-sm hover:bg-paper"
+            >
+              Sign out
+            </button>
+          </div>
+        </header>
+
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-4 md:p-6">
+          {children}
+        </main>
+      </div>
+    </div>
+  )
+}
