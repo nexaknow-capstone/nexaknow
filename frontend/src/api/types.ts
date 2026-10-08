@@ -1,0 +1,51 @@
+export type Citation = {
+  id: string
+  document: string
+  page: string
+}
+
+export type Answer = {
+  text: string
+  citations: Citation[]
+  denied: boolean
+}
+
+export type Document = {
+  id: string
+  name: string
+  department: string
+  sensitivity: 'general' | 'internal' | 'confidential'
+  status: 'processing' | 'indexed' | 'failed'
+  deletedBy?: string
+  deletedAt?: string
+  purgeAt?: string
+}
+
+export type Asker = {
+  role: string
+  department: string
+  name?: string
+}
+
+export type UploadRequest = {
+  file: File
+  department: string
+  sensitivity: 'general' | 'internal' | 'confidential'
+}
+
+export type UploadResult = {
+  id: string
+  name: string
+  status: 'processing' | 'indexed' | 'failed'
+  message?: string
+}
+
+export type CopilotApi = {
+  ask(question: string, asker: Asker): Promise<Answer>
+  listDocuments(asker: Asker): Promise<Document[]>
+  listDeletedDocuments(asker: Asker): Promise<Document[]>
+  uploadDocument(request: UploadRequest, asker: Asker): Promise<UploadResult>
+  deleteDocument(id: string, asker: Asker): Promise<void>
+  restoreDocument(id: string, asker: Asker): Promise<void>
+  purgeDocument(id: string, asker: Asker): Promise<void>
+}
