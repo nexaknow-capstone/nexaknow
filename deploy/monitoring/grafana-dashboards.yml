@@ -1,0 +1,12 @@
+# Grafana: at startup, load every dashboard JSON from /etc/grafana/dashboards
+# (the deploy/monitoring/dashboards folder in the repo) into the "NexaKnow" folder.
+apiVersion: 1
+
+providers:
+  - name: nexaknow
+    folder: NexaKnow
+    type: file
+    allowUiUpdates: true
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
