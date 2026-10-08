@@ -17,8 +17,9 @@ export class ApiError extends Error {
   }
 }
 
-/** Days a soft-deleted document is kept before purge. NOT CONFIRMED —
- *  needs a team decision; 30 is a placeholder. */
+/** Retention before purge is TBD and will be configurable server-side.
+ *  This value exists only so the mock can compute a date; the UI must not
+ *  present it as policy. */
 export const RETENTION_DAYS = 30
 
 const SEEDED: Document[] = [

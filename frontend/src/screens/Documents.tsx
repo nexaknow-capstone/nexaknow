@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { mockApi, ApiError, RETENTION_DAYS } from '../api/mock'
+import { mockApi, ApiError } from '../api/mock'
 import type { Document } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { UploadForm } from '../components/UploadForm'
@@ -134,7 +134,9 @@ export function Documents() {
                     <th scope="col" className="py-2 pr-4 font-semibold">Deletes permanently</th>
                   </>
                 )}
-                <th scope="col" className="py-2 font-semibold">Actions</th>
+                {canManage && (
+                  <th scope="col" className="py-2 font-semibold">Actions</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -162,6 +164,7 @@ export function Documents() {
                     </>
                   )}
 
+                  {canManage && (
                   <td className="py-2">
                     {view === 'active'
                       ? canManage && (
@@ -197,6 +200,7 @@ export function Documents() {
                         </span>
                       )}
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -217,8 +221,8 @@ export function Documents() {
             </h3>
             <p className="mt-2 text-sm text-muted">
               It moves to the recycle bin and stops appearing in Copilot answers
-              straight away. It can be restored for {RETENTION_DAYS} days, after
-              which it is permanently removed.
+              straight away. It can be restored until it is permanently removed;
+              the retention period is set by your administrator.
             </p>
             <div className="mt-4 flex gap-2">
               <Button onClick={() => remove(confirming)}>Delete</Button>
