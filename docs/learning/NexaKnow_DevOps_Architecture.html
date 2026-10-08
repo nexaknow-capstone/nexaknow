@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NexaKnow — DevOps Architecture</title>
+<style>
+:root{--bg:#0b0f14;--panel:#121821;--line:#26313d;--soft:#1a222b;--text:#e7edf3;--dim:#8b98a5;
+--teal:#3fbfa2;--amber:#e0a526;--violet:#9b7fe6;--red:#e5534b;
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;--mono:"SFMono-Regular",Consolas,Menlo,monospace;}
+:root[data-theme="light"]{}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
+padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1400px;margin:0 auto;padding:1.6rem 1.2rem 4rem}
+h1{font-size:1.45rem;margin:0 0 .35rem;font-weight:650}
+.sub{color:var(--dim);font-size:.9rem;margin:0 0 1.2rem;max-width:70ch;line-height:1.55}
+.key{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;font-size:.78rem;color:var(--dim);margin-bottom:1rem}
+.key span{display:inline-flex;align-items:center;gap:.45rem}
+.sw{width:22px;height:0;border-top:2px solid}
+.sw.t{border-color:var(--teal)}.sw.a{border-color:var(--amber);border-top-style:dashed}
+.sw.v{border-color:var(--violet)}.sw.g{border-color:var(--dim);border-top-style:dotted}
+.c{width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center;font-size:.62rem;font-weight:700;color:#0b0f14}
+.canvas{border:1px solid var(--line);border-radius:14px;background:#0b0f14;overflow-x:auto}
+.canvas svg{display:block;width:100%;min-width:1100px;height:auto}
+.flows{display:grid;grid-template-columns:1fr;gap:1rem;margin-top:1.4rem}
+@media(min-width:860px){.flows{grid-template-columns:1fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1rem 1.1rem}
+.card h2{font-size:.95rem;margin:0 0 .8rem}
+ol{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:24px 1fr;gap:.6rem;padding:.5rem 0;border-top:1px solid var(--soft);font-size:.85rem;line-height:1.5}
+li:first-child{border-top:none}
+li .c{margin-top:2px}
+li b{font-weight:620}
+li small{display:block;color:var(--dim);font-size:.77rem}
+.tag{font-family:var(--mono);font-size:.66rem;padding:.05rem .4rem;border-radius:4px;margin-left:.35rem;white-space:nowrap}
+.tag.d{color:var(--teal);border:1px solid rgba(63,191,162,.4)}
+.tag.p{color:var(--amber);border:1px solid rgba(224,165,38,.4)}
+.tag.u{color:var(--red);border:1px solid rgba(229,83,75,.45)}
+h2.sec{font-size:.95rem;margin:2rem 0 .8rem}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:.83rem}
+th,td{text-align:left;padding:.6rem .8rem;border-bottom:1px solid var(--soft);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:.74rem;background:var(--panel)}
+tr:last-child td{border-bottom:none}
+td.w{color:var(--dim)}
+footer{margin-top:2.5rem;color:var(--dim);font-size:.72rem;font-family:var(--mono)}
+
+.player{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:0 0 .75rem}
+.player button{font:inherit;font-size:.8rem;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:.45rem .8rem;cursor:pointer}
+.player button:hover{border-color:var(--dim)}
+.player button.on{border-color:var(--teal);color:var(--teal)}
+.player button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.player .now{font-size:.8rem;color:var(--dim);margin-left:.3rem;min-height:1.2em}
+.player .now b{color:var(--text)}
+li{transition:background .25s;border-radius:6px}
+li.active{background:rgba(63,191,162,.12)}
+.card.dep li.active{background:rgba(155,127,230,.14)}
+li.active b{color:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>NexaKnow — DevOps Architecture, end to end</h1>
+<p class="sub">One picture of everything Fahim owns, down to subnets and security groups: how a developer's code reaches AWS, and how an employee's question travels through AWS to an answer. Green numbers follow the user; purple letters follow the code.</p>
+
+<div class="key">
+  <span><i class="sw t"></i> built / verified</span>
+  <span><i class="sw a"></i> planned, not built</span>
+  <span><i class="sw" style="border-color:#5b8def"></i> standard upgrade (cheap)</span>
+  <span><i class="sw v"></i> deploy path</span>
+  <span><i class="sw g"></i> telemetry</span>
+  <span><i class="c" style="background:var(--teal)">1</i> user request step</span>
+  <span><i class="c" style="background:var(--violet)">A</i> deploy step</span>
+</div>
+
+
+<div class="player">
+  <button data-play="req">▶ Play user request</button>
+  <button data-play="dep">▶ Play deployment</button>
+  <button data-play="loop" class="on">⟳ Auto loop</button>
+  <button data-play="stop">■ Stop</button>
+  <span class="now" id="now">Signals run automatically — pick a flow to watch it on its own.</span>
+</div>
+<div class="canvas">
+<svg viewBox="0 0 1400 1120" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Inter,Roboto,sans-serif">
+  <defs>
+    <marker id="aT" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#3fbfa2"/></marker>
+    <marker id="aA" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#e0a526"/></marker>
+    <marker id="aV" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#9b7fe6"/></marker>
+    <style>
+      .bd-aws{fill:none;stroke:#e0a526;stroke-width:1.6;stroke-dasharray:8 5}
+      .bd-reg{fill:none;stroke:#6b7a88;stroke-width:1.2;stroke-dasharray:4 4}
+      .bd-vpc{fill:rgba(63,191,162,0.03);stroke:#3fbfa2;stroke-width:1.5}
+      .bd-sub{fill:rgba(63,191,162,0.05);stroke:#2f8f7a;stroke-width:1.1;stroke-dasharray:5 4}
+      .bd-ec2{fill:rgba(91,141,239,0.07);stroke:#5b8def;stroke-width:1.4}
+      .bd-gh{fill:rgba(139,152,165,0.06);stroke:#8b98a5;stroke-width:1.4}
+      .bd-ext{fill:rgba(155,127,230,0.06);stroke:#9b7fe6;stroke-width:1.4;stroke-dasharray:6 4}
+      .bl{font-size:11px;fill:#8b98a5;font-weight:600;letter-spacing:.03em}
+      .box{fill:#161d26;stroke:#2e3a47;stroke-width:1.2}
+      .box.done{stroke:#3fbfa2;stroke-width:1.6}
+      .box.plan{stroke:#e0a526;stroke-width:1.4;stroke-dasharray:5 3}
+      .box.up{stroke:#5b8def;stroke-width:1.6}
+      .box.new{stroke:#e0a526;stroke-width:1.4;stroke-dasharray:2 3}
+      .t{font-size:13px;fill:#e7edf3;font-weight:650}
+      .s{font-size:10.5px;fill:#8b98a5}
+      .sg{font-size:10px;fill:#e5534b;font-family:SFMono-Regular,Consolas,Menlo,monospace}
+      .req{stroke:#3fbfa2;stroke-width:1.8;fill:none}
+      .reqp{stroke:#e0a526;stroke-width:1.8;fill:none;stroke-dasharray:6 4}
+      .dep{stroke:#9b7fe6;stroke-width:1.8;fill:none}
+      .depp{stroke:#9b7fe6;stroke-width:1.8;fill:none;stroke-dasharray:6 4}
+      .tel{stroke:#6b7a88;stroke-width:1.2;fill:none;stroke-dasharray:3 3}
+      .bn{fill:#3fbfa2}.bnt{font-size:11px;font-weight:700;fill:#0b0f14;text-anchor:middle}
+      .bd{fill:#9b7fe6}
+    </style>
+  </defs>
+
+  <!-- ACTORS -->
+  <rect class="box" x="30" y="290" width="160" height="70" rx="10"/>
+  <text class="t" x="46" y="320">Employee</text>
+  <text class="s" x="46" y="338">browser · NexaKnow UI</text>
+
+  <rect class="box" x="30" y="800" width="160" height="70" rx="10"/>
+  <text class="t" x="46" y="830">Developer</text>
+  <text class="s" x="46" y="848">Fahim · Martin · team</text>
+
+  <!-- GITHUB -->
+  <rect class="bd-gh" x="225" y="700" width="250" height="260" rx="12"/>
+  <text class="bl" x="240" y="720">GITHUB · nexaknow-capstone</text>
+  <rect class="box done" x="245" y="735" width="210" height="62" rx="8"/>
+  <text class="t" x="260" y="760">Repository</text>
+  <text class="s" x="260" y="778">main + feature/* · PR + review</text>
+  <rect class="box done" x="245" y="830" width="210" height="110" rx="8"/>
+  <text class="t" x="260" y="855">GitHub Actions</text>
+  <text class="s" x="260" y="873">build + pytest ✓</text>
+  <text class="s" x="260" y="887">Gitleaks · Trivy · npm audit</text>
+  <text class="s" x="260" y="901">terraform plan on PR</text>
+  <text class="s" x="260" y="915">OIDC → ECR push</text>
+  <text class="s" x="260" y="929">prod approval → SSM deploy</text>
+
+  <!-- AWS -->
+  <rect class="bd-aws" x="505" y="20" width="655" height="1085" rx="14"/>
+  <text class="bl" x="522" y="42" style="fill:#e0a526">AWS CLOUD · account 663505294237</text>
+  <rect class="bd-reg" x="518" y="55" width="630" height="1035" rx="12"/>
+  <text class="bl" x="532" y="75">REGION · ap-southeast-2 (Sydney)</text>
+
+  <!-- Route 53 -->
+  <rect class="box up" x="532" y="150" width="150" height="62" rx="8"/>
+  <text class="t" x="546" y="175">Route 53</text><text class="s" x="546" y="192">DNS · nexaknow.app</text><text class="s" x="546" y="205">global service</text>
+
+  <!-- WAF -->
+  <rect class="box plan" x="532" y="290" width="122" height="70" rx="8"/>
+  <text class="t" x="545" y="317">AWS WAF</text>
+  <text class="s" x="545" y="334">Web ACL · rate limit</text>
+  <text class="s" x="545" y="349">bots · DDoS</text>
+
+  <!-- VPC -->
+  <rect class="bd-vpc" x="692" y="90" width="442" height="672" rx="12"/>
+  <text class="bl" x="706" y="108" style="fill:#3fbfa2">VPC · default VPC is fine</text>
+
+  <!-- Subnet A -->
+  <rect class="bd-sub" x="704" y="118" width="420" height="490" rx="10"/>
+  <text class="bl" x="716" y="136" style="fill:#2f8f7a">PUBLIC SUBNET A · ap-southeast-2a</text>
+
+  <!-- Subnet B -->
+  <rect class="bd-sub" x="704" y="620" width="420" height="130" rx="10"/>
+  <text class="bl" x="716" y="638" style="fill:#2f8f7a">PUBLIC SUBNET B · ap-southeast-2b</text>
+  <text class="s" x="870" y="672">Nothing runs here.</text>
+  <text class="s" x="870" y="688">Exists only because an ALB</text>
+  <text class="s" x="870" y="704">must span 2 Availability Zones.</text>
+
+  <!-- ALB node A -->
+  <rect class="box plan" x="722" y="285" width="120" height="80" rx="8"/>
+  <text class="t" x="735" y="308">ALB</text>
+  <text class="s" x="735" y="324">HTTPS · ACM cert</text>
+  <text class="sg" x="735" y="342">sg-alb</text>
+  <text class="s" x="735" y="356">443 ← internet</text>
+
+  <!-- Target Group -->
+  <rect class="box plan" x="722" y="410" width="120" height="62" rx="8"/>
+  <text class="t" x="735" y="435">Target Group</text>
+  <text class="s" x="735" y="453">EC2:80 · health</text>
+
+  <!-- ALB node B -->
+  <rect class="box plan" x="722" y="655" width="120" height="62" rx="8"/>
+  <text class="t" x="735" y="680">ALB</text>
+  <text class="s" x="735" y="698">node 2b · same ALB</text>
+
+  <!-- same ALB bracket -->
+  <path class="tel" d="M 716 325 L 710 325 L 710 686 L 716 686"/>
+
+  <!-- IGW on VPC border -->
+  <rect x="668" y="303" width="48" height="44" rx="6" fill="#161d26" stroke="#3fbfa2" stroke-width="1.4"/>
+  <text class="t" x="678" y="322" style="font-size:11.5px">IGW</text>
+  <text class="s" x="673" y="340" style="font-size:9px">gateway</text>
+
+  <!-- EC2 -->
+  <rect class="bd-ec2" x="860" y="148" width="256" height="450" rx="10"/>
+  <text class="bl" x="872" y="166" style="fill:#5b8def">EC2 · DOCKER COMPOSE</text>
+  <text class="sg" x="872" y="180">sg-ec2: 80 ← sg-alb only · 22 closed</text>
+
+  <rect class="box plan" x="874" y="190" width="230" height="40" rx="6"/>
+  <text class="t" x="886" y="208">Frontend</text><text class="s" x="886" y="222">React + TS</text>
+  <rect class="box plan" x="874" y="238" width="230" height="40" rx="6"/>
+  <text class="t" x="886" y="256">Backend</text><text class="s" x="886" y="270">FastAPI · RAG · RBAC</text>
+  <rect class="box plan" x="874" y="288" width="230" height="44" rx="6"/>
+  <text class="t" x="886" y="307">PostgreSQL + pgvector</text><text class="s" x="886" y="322">no host port · nightly pg_dump → S3</text>
+  <rect class="box new" x="874" y="342" width="112" height="42" rx="6"/>
+  <text class="t" x="884" y="360" style="font-size:12px">Job worker</text><text class="s" x="884" y="375">queue · §20</text>
+  <rect class="box new" x="992" y="342" width="112" height="42" rx="6"/>
+  <text class="t" x="1002" y="360" style="font-size:12px">Malware scan</text><text class="s" x="1002" y="375">uploads · §15</text>
+  <rect class="box plan" x="874" y="396" width="230" height="40" rx="6"/>
+  <text class="t" x="886" y="414">OpenTelemetry Collector</text><text class="s" x="886" y="428">traces · metrics · logs</text>
+  <rect class="box plan" x="874" y="464" width="112" height="42" rx="6"/>
+  <text class="t" x="884" y="482" style="font-size:12px">Langfuse</text><text class="s" x="884" y="497">AI / RAG traces</text>
+  <rect class="box plan" x="992" y="464" width="112" height="42" rx="6"/>
+  <text class="t" x="1002" y="482" style="font-size:12px">Loki</text><text class="s" x="1002" y="497">logs · errors</text>
+  <rect class="box plan" x="874" y="524" width="112" height="42" rx="6"/>
+  <text class="t" x="884" y="542" style="font-size:12px">Prometheus</text><text class="s" x="884" y="557">metrics store</text>
+  <rect class="box plan" x="992" y="524" width="112" height="42" rx="6"/>
+  <text class="t" x="1002" y="542" style="font-size:12px">Grafana</text><text class="s" x="1002" y="557">dashboards</text>
+  <text class="s" x="874" y="588" style="font-size:9.5px">instance role: ECR · SSM · Parameter Store · S3</text>
+
+  <!-- inside EC2 wiring -->
+  <path class="req" id="r4b" d="M 989 230 L 989 235" marker-end="url(#aT)"/>
+  <path class="req" id="r6" d="M 940 278 L 940 285" marker-end="url(#aT)"/>
+  <path class="tel" id="r8" d="M 1104 258 L 1111 258 L 1111 416 L 1107 416" marker-end="url(#aV)"/>
+  <path class="tel" id="r8a" d="M 930 436 L 930 461"/>
+  <path class="tel" id="r8b" d="M 1048 436 L 1048 461"/>
+  <path class="tel" id="r8c" d="M 874 416 L 866 416 L 866 545 L 871 545"/>
+  <path class="tel" id="r8d" d="M 986 545 L 989 545" marker-end="url(#aV)"/>
+  <path class="tel" id="r8e" d="M 1048 506 L 1048 521" marker-end="url(#aV)"/>
+  <text class="s" x="936" y="453" style="font-size:9.5px">telemetry</text>
+
+  <!-- REGIONAL SERVICES -->
+  <text class="bl" x="532" y="797">REGIONAL SERVICES</text>
+  <rect class="box done" x="532" y="805" width="150" height="56" rx="8"/>
+  <text class="t" x="546" y="828">ECR</text><text class="s" x="546" y="845">nexaknow-backend</text>
+  <rect class="box plan" x="700" y="805" width="130" height="56" rx="8"/>
+  <text class="t" x="713" y="828">SSM</text><text class="s" x="713" y="845">Run Command · deploy</text>
+  <rect class="box up" x="845" y="805" width="130" height="56" rx="8"/>
+  <text class="t" x="858" y="828">Parameter Store</text><text class="s" x="858" y="845">secrets · no .env</text>
+  <rect class="box plan" x="990" y="805" width="140" height="56" rx="8" style="stroke:#e5534b"/>
+  <text class="t" x="1003" y="828">Budgets</text><text class="s" x="1003" y="845" style="fill:#e5534b">urgent · set first</text>
+
+  <rect class="box done" x="532" y="875" width="150" height="56" rx="8"/>
+  <text class="t" x="546" y="898">IAM + OIDC</text><text class="s" x="546" y="915">gh role · ECR push + SSM</text>
+  <rect class="box up" x="700" y="875" width="150" height="56" rx="8"/>
+  <text class="t" x="713" y="898">CloudWatch → SNS</text><text class="s" x="713" y="915">alarms · email alerts</text>
+  <rect class="box up" x="865" y="875" width="125" height="56" rx="8"/>
+  <text class="t" x="878" y="898">CloudTrail</text><text class="s" x="878" y="915">AWS audit log</text>
+  <rect class="box plan" x="1000" y="875" width="130" height="56" rx="8"/>
+  <text class="t" x="1013" y="898">KMS</text><text class="s" x="1013" y="915">encryption keys</text>
+
+  <rect class="box plan" x="532" y="945" width="150" height="56" rx="8"/>
+  <text class="t" x="546" y="968">Staging</text><text class="s" x="546" y="985">smaller EC2 · later</text>
+  <rect class="box up" x="700" y="945" width="430" height="56" rx="8"/>
+  <text class="t" x="713" y="968">S3 · backups + documents  +  AWS Backup</text><text class="s" x="713" y="985">nightly pg_dump + uploads to S3 (versioned) · daily EBS snapshots · restore test</text>
+
+  <rect class="box up" x="700" y="1013" width="430" height="34" rx="7"/>
+  <text class="t" x="713" y="1035" style="font-size:12px">Terraform</text><text class="s" x="790" y="1035">state in S3 · every box in this region as code</text>
+
+  <!-- EXTERNAL -->
+  <rect class="bd-ext" x="1180" y="110" width="200" height="220" rx="12"/>
+  <text class="bl" x="1195" y="130" style="fill:#9b7fe6">EXTERNAL SERVICES</text>
+  <rect class="box" x="1195" y="145" width="170" height="62" rx="8"/>
+  <text class="t" x="1208" y="170">Clerk</text><text class="s" x="1208" y="187">login · MFA · tokens</text>
+  <rect class="box" x="1195" y="240" width="170" height="62" rx="8"/>
+  <text class="t" x="1208" y="265">OpenAI API</text><text class="s" x="1208" y="282">embeddings · answers</text>
+  <text class="s" x="1185" y="352" style="font-size:9.5px">EC2 reaches these via IGW —</text>
+  <text class="s" x="1185" y="366" style="font-size:9.5px">no NAT Gateway (saves ~$45+/mo)</text>
+
+  <!-- REQUEST FLOW -->
+  <path class="reqp" id="r1a" d="M 190 310 L 300 310 L 300 181 L 528 181" marker-end="url(#aA)"/>
+  <path class="reqp" id="r1b" d="M 593 212 L 593 286" marker-end="url(#aA)"/>
+  <path class="reqp" id="r2" d="M 654 325 L 718 325" marker-end="url(#aA)"/>
+  <path class="reqp" id="r3" d="M 782 365 L 782 406" marker-end="url(#aA)"/>
+  <path class="reqp" id="r4" d="M 842 441 L 852 441 L 852 210 L 870 210" marker-end="url(#aA)"/>
+  <path class="reqp" id="r5" d="M 1104 250 L 1150 250 L 1150 176 L 1191 176" marker-end="url(#aA)"/>
+  <path class="reqp" id="r7" d="M 1104 266 L 1165 266 L 1165 271 L 1191 271" marker-end="url(#aA)"/>
+
+  <!-- redraw IGW on top of line -->
+  <rect x="668" y="303" width="48" height="44" rx="6" fill="#161d26" stroke="#3fbfa2" stroke-width="1.4"/>
+  <text class="t" x="678" y="322" style="font-size:11.5px">IGW</text>
+  <text class="s" x="673" y="340" style="font-size:9px">gateway</text>
+
+  <circle class="bn" cx="245" cy="310" r="10"/><text class="bnt" x="245" y="314">1</text>
+  <circle class="bn" cx="661" cy="306" r="9"/><text class="bnt" x="661" y="310">2</text>
+  <circle class="bn" cx="796" cy="386" r="9"/><text class="bnt" x="796" y="390">3</text>
+  <circle class="bn" cx="852" cy="320" r="9"/><text class="bnt" x="852" y="324">4</text>
+  <circle class="bn" cx="1150" cy="205" r="9"/><text class="bnt" x="1150" y="209">5</text>
+  <circle class="bn" cx="920" cy="281" r="8"/><text class="bnt" x="920" y="285">6</text>
+  <circle class="bn" cx="1178" cy="271" r="9"/><text class="bnt" x="1178" y="275">7</text>
+  <circle class="bn" cx="1111" cy="385" r="9"/><text class="bnt" x="1111" y="389">8</text>
+
+  <!-- DEPLOY FLOW -->
+  <path class="dep" id="dA" d="M 190 835 L 241 790" marker-end="url(#aV)"/>
+  <path class="dep" id="dB" d="M 350 797 L 350 826" marker-end="url(#aV)"/>
+  <path class="dep" id="dC" d="M 455 903 L 528 903" marker-end="url(#aV)"/>
+  <path class="dep" id="dD" d="M 455 858 L 528 835" marker-end="url(#aV)"/>
+  <path class="dep" id="dE" d="M 607 805 L 607 775 L 1100 775 L 1100 602" marker-end="url(#aV)"/>
+  <path class="depp" id="dF1" d="M 350 940 L 350 1068 L 691 1068 L 691 833 L 696 833" marker-end="url(#aV)"/>
+  <path class="depp" id="dF2" d="M 830 820 L 838 820 L 838 790 L 856 790 L 856 615 L 890 615 L 890 602" marker-end="url(#aV)"/>
+
+  <circle class="bd" cx="214" cy="815" r="9"/><text class="bnt" x="214" y="819">A</text>
+  <circle class="bd" cx="366" cy="812" r="9"/><text class="bnt" x="366" y="816">B</text>
+  <circle class="bd" cx="492" cy="903" r="9"/><text class="bnt" x="492" y="907">C</text>
+  <circle class="bd" cx="492" cy="849" r="9"/><text class="bnt" x="492" y="853">D</text>
+  <circle class="bd" cx="980" cy="775" r="9"/><text class="bnt" x="980" y="779">F</text>
+  <circle class="bd" cx="520" cy="1068" r="9"/><text class="bnt" x="520" y="1072">E</text>
+  <text class="s" x="536" y="1085">approved deploy → SSM → EC2: compose pull + up (no SSH, port 22 closed)</text>
+
+  <defs><filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <g id="packets"></g>
+</svg>
+
+
+
+
+
+
+</div>
+
+<div class="flows">
+  <div class="card">
+    <h2 style="color:var(--teal)">User request — employee asks a question</h2>
+    <ol>
+      <li data-step="1"><i class="c" style="background:var(--teal)">1</i><div><b>Browser → Route 53 → WAF</b><span class="tag p">planned</span><small>A real domain (nexaknow.app) resolves through Route 53. Then WAF inspects every request: rate limits and bot rules stop abuse before it can burn OpenAI credit.</small></div></li>
+      <li data-step="2"><i class="c" style="background:var(--teal)">2</i><div><b>WAF → Internet Gateway → ALB</b><span class="tag p">planned</span><small>Clean traffic enters the VPC through the Internet Gateway and reaches the ALB, which serves real HTTPS with a free, auto-renewing ACM certificate. The ALB lives in two public subnets (2a + 2b) because AWS requires two Availability Zones; its security group (sg-alb) allows only 443 from the internet.</small></div></li>
+      <li data-step="3"><i class="c" style="background:var(--teal)">3</i><div><b>ALB → Target Group</b><span class="tag p">planned</span><small>The target group tells the ALB which EC2 and port to use, and health-checks it.</small></div></li>
+      <li data-step="4"><i class="c" style="background:var(--teal)">4</i><div><b>Target Group → EC2 containers</b><span class="tag p">planned</span><small>EC2 sits in a public subnet but its security group (sg-ec2) only accepts port 80 from sg-alb — nobody on the internet can reach it directly, and port 22 is closed. Postgres publishes no host port at all.</small></div></li>
+      <li data-step="5"><i class="c" style="background:var(--teal)">5</i><div><b>Backend → Clerk</b><small>Secrets (Clerk, OpenAI, DB password) come from Parameter Store, not a .env file. Backend verifies the user's token with Clerk; RBAC and document permissions are then decided server-side, never by the LLM.</small></div></li>
+      <li data-step="6"><i class="c" style="background:var(--teal)">6</i><div><b>Backend → PostgreSQL + pgvector</b><small>Permission-filtered retrieval: only chunks this user is allowed to see come back.</small></div></li>
+      <li data-step="7"><i class="c" style="background:var(--teal)">7</i><div><b>Backend → OpenAI API</b><small>Authorized context + question go out; the grounded answer and sources come back to the user.</small></div></li>
+      <li data-step="8"><i class="c" style="background:var(--teal)">8</i><div><b>Backend → OpenTelemetry → Langfuse · Loki · Prometheus → Grafana</b><span class="tag p">planned</span><small>CloudWatch alarms (ALB 5xx, unhealthy host, EC2 down) email you via SNS — they work even if the whole EC2 dies. Inside the box, the whole request is recorded as one trace. Langfuse shows the RAG/AI side (chunks, tokens, cost), Loki stores logs and errors, Prometheus stores metrics (CPU, latency, request rate), and Grafana shows both logs and metrics in one place.</small></div></li>
+      <li data-step="9"><i class="c" style="background:#f2f5f8">9</i><div><b>Answer → back to the employee</b><small>The grounded answer + sources travel back the same way: backend → Target Group → ALB → WAF → browser.</small></div></li>
+    </ol>
+  </div>
+
+  <div class="card dep">
+    <h2 style="color:var(--violet)">Deployment — developer ships code</h2>
+    <ol>
+      <li data-step="A"><i class="c" style="background:var(--violet)">A</i><div><b>Developer → Repository</b><span class="tag d">done</span><small>Work happens on feature/* branches; nothing is pushed straight to main.</small></div></li>
+      <li data-step="B"><i class="c" style="background:var(--violet)">B</i><div><b>Repository → GitHub Actions</b><span class="tag d">verified</span><small>Every push runs build + pytest; security scans (Gitleaks, Trivy, npm audit) and a terraform plan run on each PR, so infra changes get reviewed like code.</small></div></li>
+      <li data-step="C"><i class="c" style="background:var(--violet)">C</i><div><b>Actions → IAM + OIDC</b><span class="tag d">done</span><small>On main only, Actions logs into AWS with a short-lived token — no AWS key stored in GitHub.</small></div></li>
+      <li data-step="D"><i class="c" style="background:var(--violet)">D</i><div><b>Actions → ECR</b><span class="tag p">untested by design</span><small>The built image is pushed to nexaknow-backend. Verifies itself on the first real merge to main.</small></div></li>
+      <li data-step="E"><i class="c" style="background:var(--violet)">E</i><div><b>Approval → SSM → EC2</b><span class="tag p">to build</span><small>A GitHub Environment makes someone click "approve" before prod changes (free). Then Actions uses the same OIDC role to send an SSM Run Command. SSM carries only the command, not the image: <code>docker compose pull &amp;&amp; docker compose up -d</code>. No SSH key, port 22 stays closed.</small></div></li>
+      <li data-step="F"><i class="c" style="background:var(--violet)">F</i><div><b>EC2 pulls from ECR → live</b><span class="tag p">planned</span><small>Running that command makes EC2 itself fetch the new image from ECR (its instance role allows ECR pull), then restart the containers. New version is live.</small></div></li>
+    </ol>
+  </div>
+</div>
+
+<h2 class="sec">Every component, where it lives, and its status</h2>
+<div class="tbl"><table>
+<tr><th>Component</th><th>Lives in</th><th>Why it's there</th><th>Status</th></tr>
+<tr><td>GitHub repo + Actions</td><td class="w">GitHub org</td><td class="w">source of truth, CI/CD</td><td><span class="tag d">verified</span></td></tr>
+<tr><td>IAM role + OIDC provider</td><td class="w">AWS, regional</td><td class="w">keyless GitHub → AWS login</td><td><span class="tag d">done</span></td></tr>
+<tr><td>ECR — nexaknow-backend</td><td class="w">AWS, regional</td><td class="w">private image store, scan-on-push</td><td><span class="tag d">done</span></td></tr>
+<tr><td>Budgets / spend limit</td><td class="w">AWS account</td><td class="w">cap cost; reset after activation</td><td><span class="tag u">urgent</span></td></tr>
+<tr><td>AWS_ACCOUNT_ID variable = 663505294237</td><td class="w">GitHub settings</td><td class="w">ECR push fails if still old ID</td><td><span class="tag u">confirm</span></td></tr>
+<tr><td>VPC + 2 public subnets (2a, 2b) + IGW</td><td class="w">VPC</td><td class="w">default VPC already has these — reuse it</td><td><span class="tag p">next</span></td></tr>
+<tr><td>Security groups: sg-alb, sg-ec2</td><td class="w">VPC</td><td class="w">443 ← internet on ALB; 80 ← sg-alb only on EC2; 22 closed</td><td><span class="tag p">next</span></td></tr>
+<tr><td>EC2 + Docker + instance role</td><td class="w">public subnet A</td><td class="w">runs the Compose stack; role = ECR pull + SSM agent</td><td><span class="tag p">next</span></td></tr>
+<tr><td>NAT Gateway</td><td class="w">—</td><td class="w">deliberately not used: ~$45+/month would eat the $100 credit</td><td><span class="tag d">skipped</span></td></tr>
+<tr><td>docker-compose.yml</td><td class="w">EC2</td><td class="w">frontend, backend, Postgres, OTel, Langfuse, Loki, Prometheus, Grafana</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>SSM deploy step (E → F)</td><td class="w">GitHub Actions + SSM</td><td class="w">puts new images live without SSH or open port 22</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>Target Group → ALB → WAF</td><td class="w">VPC / regional</td><td class="w">routing, HTTPS, abuse protection — built in this order</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>Job worker / queue</td><td class="w">EC2</td><td class="w">long-running analysis (§20) — tech not chosen</td><td><span class="tag p">decision</span></td></tr>
+<tr><td>Malware scan adapter</td><td class="w">EC2</td><td class="w">upload gate (§15) — provider not chosen</td><td><span class="tag p">decision</span></td></tr>
+<tr><td>AWS Backup + RPO/RTO</td><td class="w">AWS, regional</td><td class="w">restore the DB after loss (§31)</td><td><span class="tag p">decision</span></td></tr>
+<tr><td>Observability: OTel + Langfuse + Loki + Prometheus + Grafana</td><td class="w">EC2</td><td class="w">see inside the app and AI pipeline (§17 — Loki replaces Sentry, needs team sign-off)</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>Route 53 + ACM</td><td class="w">global / ALB</td><td class="w">real domain + free HTTPS certificate</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>Parameter Store</td><td class="w">AWS, regional</td><td class="w">secrets out of .env files — free tier, encrypted</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>CloudWatch alarms → SNS</td><td class="w">AWS, regional</td><td class="w">email when the site or EC2 breaks</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>CloudTrail</td><td class="w">AWS account</td><td class="w">record of every AWS API call — who changed what</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>S3 backups + AWS Backup</td><td class="w">AWS, regional</td><td class="w">nightly pg_dump + uploads to S3, daily EBS snapshots, tested restore</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>Terraform + approval gate</td><td class="w">GitHub + S3 state</td><td class="w">infra as code; a human approves prod deploys</td><td><span class="tag p">upgrade</span></td></tr>
+<tr><td>KMS</td><td class="w">AWS, regional</td><td class="w">encryption keys (§14)</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>Staging environment</td><td class="w">second EC2</td><td class="w">validate before production (§26)</td><td><span class="tag p">planned</span></td></tr>
+<tr><td>Branch protection on main</td><td class="w">GitHub</td><td class="w">enforce PR + review</td><td><span class="tag p">blocked · paid plan</span></td></tr>
+</table></div>
+
+<footer>nexaknow-capstone/nexaknow · DevOps architecture · Fahim — Infrastructure &amp; Observability</footer>
+</div>
+
+<script>
+(function(){
+  const NS='http://www.w3.org/2000/svg';
+  const layer=document.getElementById('packets');
+  const nowEl=document.getElementById('now');
+  const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const TEAL='#3fbfa2', VIOLET='#9b7fe6', WHITE='#f2f5f8';
+  const REQ=[
+    {k:'1',segs:['r1a','r1b'],chain:true,c:TEAL,t:'Employee opens nexaknow.app → Route 53 resolves it → WAF inspects the request'},
+    {k:'2',segs:['r2'],c:TEAL,t:'WAF lets clean traffic through → Internet Gateway → ALB (public subnets)'},
+    {k:'3',segs:['r3'],c:TEAL,t:'ALB → Target Group picks the EC2 + port'},
+    {k:'4',segs:['r4','r4b'],c:TEAL,t:'sg-ec2 only accepts traffic from the ALB → frontend → backend API'},
+    {k:'5',segs:['r5'],c:TEAL,t:'Backend verifies the login token with Clerk (secret read from Parameter Store)'},
+    {k:'6',segs:['r6'],c:TEAL,t:'Backend searches pgvector — only chunks this user may see'},
+    {k:'7',segs:['r7'],c:TEAL,t:'Authorized context → OpenAI → grounded answer'},
+    {k:'8',segs:['r8'],c:TEAL,t:'Whole request recorded as one trace → OpenTelemetry'},
+    {k:'8',segs:['r8a','r8b','r8c'],c:TEAL,t:'Collector fans out → Langfuse · Loki · Prometheus'},
+    {k:'8',segs:['r8d','r8e'],c:TEAL,t:'Metrics + logs land in Grafana dashboards'},
+    {k:'9',segs:['r4','r3','r2'],rev:true,chain:true,c:WHITE,t:'Answer + sources travel back to the employee over HTTPS'}
+  ];
+  const DEP=[
+    {k:'A',segs:['dA'],c:VIOLET,t:'Developer pushes a feature branch'},
+    {k:'B',segs:['dB'],c:VIOLET,t:'GitHub Actions: build + tests + security scans'},
+    {k:'C',segs:['dC'],c:VIOLET,t:'On main: OIDC login to AWS — no stored keys'},
+    {k:'D',segs:['dD'],c:VIOLET,t:'Image pushed to ECR'},
+    {k:'E',segs:['dF1','dF2'],chain:true,c:VIOLET,t:'Actions → SSM Run Command → EC2 agent: "docker compose pull && up -d" (no SSH)'},
+    {k:'F',segs:['dE'],rev:true,c:VIOLET,t:'EC2 pulls the new image from ECR → containers restart → live'}
+  ];
+  const SPEED=0.12; // px per ms
+  let token=0;
+
+  function highlight(k){
+    document.querySelectorAll('li[data-step]').forEach(li=>li.classList.toggle('active',li.dataset.step===k));
+  }
+  function say(step){
+    nowEl.innerHTML='<b>'+step.k+'</b> — '+step.t;
+  }
+  function packet(color){
+    const g=document.createElementNS(NS,'g');
+    const c=document.createElementNS(NS,'circle');
+    c.setAttribute('r','6.5'); c.setAttribute('fill',color); c.setAttribute('filter','url(#glow)');
+    const halo=document.createElementNS(NS,'circle');
+    halo.setAttribute('r','14'); halo.setAttribute('fill',color); halo.setAttribute('opacity','0.18');
+    g.appendChild(halo); g.appendChild(c); layer.appendChild(g); return g;
+  }
+  function run(pathId,color,rev,my){
+    return new Promise(res=>{
+      const p=document.getElementById(pathId); if(!p){res();return;}
+      const L=p.getTotalLength(); const dur=Math.max(1200,L/SPEED);
+      const g=packet(color); const t0=performance.now();
+      const oldW=p.style.strokeWidth, oldS=p.style.stroke; p.style.strokeWidth='3.4'; p.style.stroke=color; p.style.transition='stroke-width .3s';
+      function frame(now){
+        if(my!==token){g.remove();p.style.strokeWidth=oldW;p.style.stroke=oldS;res();return;}
+        let f=Math.min(1,(now-t0)/dur); const e=f<.5?2*f*f:1-Math.pow(-2*f+2,2)/2;
+        const pt=p.getPointAtLength(rev?L*(1-e):L*e);
+        g.setAttribute('transform','translate('+pt.x+','+pt.y+')');
+        if(f<1) requestAnimationFrame(frame); else {setTimeout(()=>{g.remove();p.style.strokeWidth=oldW;p.style.stroke=oldS;},450);res();}
+      }
+      requestAnimationFrame(frame);
+    });
+  }
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  async function play(steps,my){
+    for(const s of steps){
+      if(my!==token) return false;
+      highlight(s.k); say(s);
+      if(s.chain){ for(const id of s.segs){ await run(id,s.c,s.rev,my); if(my!==token) return false; } }
+      else await Promise.all(s.segs.map(id=>run(id,s.c,s.rev,my)));
+      await wait(700);
+    }
+    return true;
+  }
+  function setOn(name){
+    document.querySelectorAll('.player button').forEach(b=>b.classList.toggle('on',b.dataset.play===name));
+  }
+  async function start(mode){
+    const my=++token; layer.innerHTML=''; setOn(mode);
+    if(mode==='stop'){highlight(null);nowEl.textContent='Stopped. Pick a flow to replay it.';return;}
+    if(mode==='req'){await play(REQ,my); if(my===token){setOn('');nowEl.innerHTML+=' · <span style="color:var(--dim)">done</span>';}return;}
+    if(mode==='dep'){await play(DEP,my); if(my===token){setOn('');nowEl.innerHTML+=' · <span style="color:var(--dim)">done</span>';}return;}
+    while(my===token){
+      if(!await play(REQ,my)) return; await wait(1800);
+      if(!await play(DEP,my)) return; await wait(1800);
+    }
+  }
+  document.querySelectorAll('.player button').forEach(b=>b.addEventListener('click',()=>start(b.dataset.play)));
+  if(reduce){setOn('');nowEl.textContent='Motion reduced on this device — press a flow to play it.';}
+  else start('loop');
+})();
+</script>
+</body>
+</html>
