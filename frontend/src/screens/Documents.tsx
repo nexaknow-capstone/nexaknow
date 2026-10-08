@@ -34,7 +34,6 @@ export function Documents() {
   const canPurge = user?.role === 'super_admin'
 
   const load = useCallback(() => {
-    setError(null)
     const request =
       view === 'active'
         ? mockApi.listDocuments(asker)
@@ -42,6 +41,7 @@ export function Documents() {
 
     request
       .then((docs) => {
+        setError(null)
         setDocuments(docs)
         setLoading(false)
       })
