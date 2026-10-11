@@ -1,0 +1,8 @@
+# Default notification policy: every alert goes to the nexaknow-sns contact point.
+apiVersion: 1
+policies:
+  - orgId: 1
+    receiver: nexaknow-sns
+    group_by:
+      - grafana_folder
+      - alertname
