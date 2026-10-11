@@ -1,0 +1,14 @@
+# Where alerts go: SNS topic nexaknow-alerts (email subscribers confirmed in the SNS console).
+# No keys here: Grafana signs with the EC2 role (needs IMDS hop limit 2 for containers).
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: nexaknow-sns
+    receivers:
+      - uid: cg0wv2zzt9p1cc
+        type: sns
+        settings:
+          sigv4:
+            region: ap-southeast-2
+          topic_arn: arn:aws:sns:ap-southeast-2:663505294237:nexaknow-alerts
+        disableResolveMessage: false
