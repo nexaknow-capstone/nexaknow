@@ -1,34 +1,48 @@
-import { useUser, useClerk } from '@clerk/react'
-import { AuthContext, type Role, type User } from './context'
-
-/** Role and department live in Clerk publicMetadata; the backend reads the
- *  same values from its own users table and is the actual authority. */
-function toUser(clerkUser: ReturnType<typeof useUser>['user']): User | null {
-  if (!clerkUser) return null
-
-  const meta = clerkUser.publicMetadata as {
-    role?: string
-    department?: string
-  }
-
-  const role: Role =
-    meta.role === 'super_admin' || meta.role === 'manager'
-      ? meta.role
-      : 'employee'
-
-  return {
-    name: clerkUser.fullName ?? clerkUser.primaryEmailAddress?.emailAddress ?? 'Unknown',
-    email: clerkUser.primaryEmailAddress?.emailAddress ?? '',
-    role,
-    department: meta.department ?? 'Unassigned',
-  }
-}
+import { useEffect, useState } from 'react'
+import { useUser, useClerk, useAuth as useClerkAuth } from '@clerk/react'
+import { AuthContext } from './context'
+import type { User } from './context'
+import { fetchCurrentUser } from './currentUser'
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { user: clerkUser, isLoaded } = useUser()
+  const { getToken } = useClerkAuth()
   const { signOut } = useClerk()
 
-  if (!isLoaded) {
+  const [user, setUser] = useState<User | null>(null)
+  const [resolving, setResolving] = useState(true)
+
+  useEffect(() => {
+    if (!isLoaded) return
+    let cancelled = false
+
+    async function resolve() {
+      if (!clerkUser) return null
+      return fetchCurrentUser(
+        {
+          name: clerkUser.fullName,
+          email: clerkUser.primaryEmailAddress?.emailAddress ?? null,
+          metadata: clerkUser.publicMetadata as {
+            role?: string
+            department?: string
+          },
+        },
+        getToken
+      )
+    }
+
+    resolve().then((resolved) => {
+      if (cancelled) return
+      setUser(resolved)
+      setResolving(false)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isLoaded, clerkUser, getToken])
+
+  if (!isLoaded || resolving) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-paper">
         <p className="text-sm text-muted">Loading…</p>
@@ -38,11 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{
-        user: toUser(clerkUser),
-        signIn: () => {},
-        signOut: () => signOut(),
-      }}
+      value={{ user, signIn: () => {}, signOut: () => signOut() }}
     >
       {children}
     </AuthContext.Provider>
