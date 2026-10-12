@@ -134,6 +134,7 @@ services:
       - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./monitoring/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./monitoring/dashboards:/etc/grafana/dashboards:ro
+      - ./monitoring/alerting:/etc/grafana/provisioning/alerting:ro
       - grafanadata:/var/lib/grafana
     ports:
       - "127.0.0.1:3000:3000"   # host-only; reach it later via SSM tunnel or the ALB
