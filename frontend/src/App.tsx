@@ -33,7 +33,7 @@ function App() {
 
   return (
     <AppShell screen={screen} onNavigate={setScreen}>
-      {screen === 'dashboard' && <Dashboard />}
+      {screen === 'dashboard' && <Dashboard onNavigate={setScreen} />}
       {screen === 'chat' && <Chat />}
       {screen === 'documents' && <Documents />}
       {screen === 'users' && <Admin />}
