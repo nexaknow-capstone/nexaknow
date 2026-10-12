@@ -16,6 +16,12 @@ export type Document = {
   department: string
   sensitivity: 'general' | 'internal' | 'confidential'
   status: 'processing' | 'indexed' | 'failed'
+  uploadedBy?: string
+  uploadedAt?: string
+  /** How many Copilot answers have cited this document. Undefined until the
+   *  backend can supply it. The UI shows "Not yet available" rather than 0,
+   *  because zero citations and unknown are different facts. */
+  citationCount?: number
   deletedBy?: string
   deletedAt?: string
   purgeAt?: string
