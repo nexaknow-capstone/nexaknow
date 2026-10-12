@@ -3,7 +3,7 @@
 apiVersion: 1
 groups:
   - orgId: 1
-    name: nexaknow
+    name: nexaknow-alerts
     folder: NexaKnow
     interval: 1m
     rules:
