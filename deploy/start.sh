@@ -33,3 +33,6 @@ aws ecr get-login-password --region "$REGION" \
 
 docker compose --env-file image-tags.env up -d --pull always --remove-orphans
 docker compose --env-file image-tags.env ps
+
+# Install the nightly backup schedule (backup-এর সময়সূচি বসাও)
+install -m 0644 nexaknow-backup.cron /etc/cron.d/nexaknow-backup
