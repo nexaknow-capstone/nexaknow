@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/useAuth'
 import { RoleBadge } from './RoleBadge'
+import { useScreenTitle } from '../a11y/useScreenTitle'
 import {
   LayoutDashboard,
   MessageSquare,
@@ -43,6 +44,8 @@ export function AppShell({
 
   const items = NAV.filter((i) => !i.adminOnly || user?.role === 'super_admin')
   const width = collapsed ? 'w-16' : 'w-60'
+    const label = NAV.find((i) => i.id === screen)?.label
+  useScreenTitle(label)
 
   return (
     <div className="flex min-h-screen bg-paper text-ink">
@@ -52,6 +55,13 @@ export function AppShell({
       >
         Skip to main content
       </a>
+
+      {/* SC 4.1.3 — navigating in an SPA is silent for screen reader users.
+          This region stays mounted for the life of the shell, so only its
+          text changes, and that change is what gets announced. */}
+      <div aria-live="polite" className="sr-only">
+        {label} screen
+      </div>
 
       <aside
         className={
@@ -141,9 +151,7 @@ export function AppShell({
             Menu
           </button>
 
-          <p className="truncate text-sm font-semibold">
-            {NAV.find((i) => i.id === screen)?.label}
-          </p>
+                    <p className="truncate text-sm font-semibold">{label}</p>
 
           <div className="flex items-center gap-3">
             <div className="hidden text-right sm:block">
