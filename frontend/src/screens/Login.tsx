@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import { useAuth } from '../auth/useAuth'
+import { useScreenTitle } from '../a11y/useScreenTitle'
 import type { User } from '../auth/context'
 
 /** Demo accounts until Clerk lands. Chosen to show the RBAC contrast. */
@@ -28,6 +29,7 @@ const DEMO_USERS: Record<string, User> = {
 
 export function Login() {
   const { signIn } = useAuth()
+    useScreenTitle('Sign in')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | undefined>()
