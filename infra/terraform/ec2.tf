@@ -60,6 +60,11 @@ resource "aws_dlm_lifecycle_policy" "daily" {
     resource_types = ["INSTANCE"]
     target_tags    = { Project = "nexaknow" }
 
+    parameters {
+      exclude_boot_volume = false
+      no_reboot           = false
+    }
+
     schedule {
       name = "Schedule 1"
       variable_tags = {

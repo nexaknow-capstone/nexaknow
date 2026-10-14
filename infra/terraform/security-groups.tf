@@ -4,7 +4,7 @@
 locals {
   # Fahim's current home IP. Changes often: edit here, then apply
   # তোমার বাসার IP, বদলালে শুধু এই লাইন বদলাও
-  fahim_ip = "193.119.101.93/32"
+  fahim_ip = "49.184.125.126/32"
 }
 
 # --- EC2 guard / EC2-এর পাহারাদার ---
