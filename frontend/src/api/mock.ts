@@ -23,11 +23,11 @@ export class ApiError extends Error {
 export const RETENTION_DAYS = 30
 
 const SEEDED: Document[] = [
-  { id: '1', name: 'Employee Handbook.pdf', department: 'All', sensitivity: 'general', status: 'indexed' },
-  { id: '2', name: 'Security Policy.pdf', department: 'All', sensitivity: 'general', status: 'indexed' },
-  { id: '3', name: 'Q3 Budget Report.pdf', department: 'Finance', sensitivity: 'confidential', status: 'indexed' },
-  { id: '4', name: 'Infrastructure Plan 2026.docx', department: 'IT', sensitivity: 'internal', status: 'indexed' },
-  { id: '5', name: 'Operations Runbook.pdf', department: 'Operations', sensitivity: 'internal', status: 'indexed' },
+  { id: '1', name: 'Employee Handbook.pdf', department: 'All', sensitivity: 'general', status: 'indexed', uploadedBy: 'Alex Chen', uploadedAt: '2026-08-14T09:00:00+10:00' },
+  { id: '2', name: 'Security Policy.pdf', department: 'All', sensitivity: 'general', status: 'indexed', uploadedBy: 'Alex Chen', uploadedAt: '2026-08-14T09:05:00+10:00' },
+  { id: '3', name: 'Q3 Budget Report.pdf', department: 'Finance', sensitivity: 'confidential', status: 'indexed', uploadedBy: 'Priya Nair', uploadedAt: '2026-09-30T16:20:00+10:00' },
+  { id: '4', name: 'Infrastructure Plan 2026.docx', department: 'IT', sensitivity: 'internal', status: 'indexed', uploadedBy: 'Alex Chen', uploadedAt: '2026-09-02T11:45:00+10:00' },
+  { id: '5', name: 'Operations Runbook.pdf', department: 'Operations', sensitivity: 'internal', status: 'indexed', uploadedBy: 'Sam Okafor', uploadedAt: '2026-09-18T08:30:00+10:00' },
 ]
 
 /** Session state only. The real store is Postgres. */
@@ -107,6 +107,8 @@ export const mockApi: CopilotApi = {
       department: request.department,
       sensitivity: request.sensitivity,
       status: 'processing',
+      uploadedBy: asker.name ?? 'Unknown',
+      uploadedAt: new Date().toISOString(),
     }
     store.push(doc)
     setTimeout(() => { doc.status = 'indexed' }, 5000)
