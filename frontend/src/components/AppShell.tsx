@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/useAuth'
-import { RoleBadge } from './RoleBadge'
 import { useScreenTitle } from '../a11y/useScreenTitle'
+import { RoleBadge } from './RoleBadge'
 import {
   LayoutDashboard,
   MessageSquare,
@@ -44,8 +44,41 @@ export function AppShell({
 
   const items = NAV.filter((i) => !i.adminOnly || user?.role === 'super_admin')
   const width = collapsed ? 'w-16' : 'w-60'
-    const label = NAV.find((i) => i.id === screen)?.label
+  const label = NAV.find((i) => i.id === screen)?.label
   useScreenTitle(label)
+
+  const asideRef = useRef<HTMLElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+
+  // On narrow screens the drawer covers the page, and the page behind it is
+  // made inert (see the content wrapper below) so Tab cannot reach it. That
+  // means focus has to be moved deliberately: into the drawer when it opens,
+  // and back to the button that opened it when it closes. Without this, the
+  // Menu button itself goes inert while still focused and focus is lost to
+  // the document body.
+  //
+  // wasOpen stops the close branch firing on first mount, when mobileOpen is
+  // already false and nothing has been opened yet.
+  useEffect(() => {
+    if (mobileOpen) {
+      asideRef.current?.focus()
+    } else if (wasOpen.current) {
+      menuButtonRef.current?.focus()
+    }
+    wasOpen.current = mobileOpen
+  }, [mobileOpen])
+
+  // Escape closes the drawer. Anything that covers the screen has to be
+  // dismissable from the keyboard, or a keyboard user who opens it is stuck.
+  useEffect(() => {
+    if (!mobileOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [mobileOpen])
 
   return (
     <div className="flex min-h-screen bg-paper text-ink">
@@ -64,6 +97,9 @@ export function AppShell({
       </div>
 
       <aside
+        ref={asideRef}
+        tabIndex={-1}
+        aria-label="Sidebar"
         className={
           'fixed inset-y-0 left-0 z-40 shrink-0 border-r border-line bg-white ' +
           'transition-all duration-200 md:static md:translate-x-0 ' +
@@ -130,19 +166,26 @@ export function AppShell({
         </nav>
       </aside>
 
+      {/* A plain div, not a button. As a full-screen button it sat in the tab
+          order as one enormous control with nothing visible to look at.
+          Keyboard users dismiss the drawer with Escape instead, so this only
+          has to serve the mouse. */}
       {mobileOpen && (
-        <button
-          type="button"
-          aria-label="Close navigation"
+        <div
+          aria-hidden="true"
           onClick={() => setMobileOpen(false)}
           className="fixed inset-0 z-30 bg-ink/30 md:hidden"
         />
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* inert while the drawer is open: SC 2.4.11. Tabbing past the last nav
+          item used to move focus into this content, which the overlay covers
+          completely, so the focused element was invisible. */}
+      <div className="flex min-w-0 flex-1 flex-col" inert={mobileOpen}>
         <header className="flex items-center justify-between gap-4 border-b border-line bg-white px-4 py-3">
           <button
             type="button"
+            ref={menuButtonRef}
             onClick={() => setMobileOpen(true)}
             aria-label="Open navigation"
             aria-expanded={mobileOpen}
@@ -151,7 +194,7 @@ export function AppShell({
             Menu
           </button>
 
-                    <p className="truncate text-sm font-semibold">{label}</p>
+          <p className="truncate text-sm font-semibold">{label}</p>
 
           <div className="flex items-center gap-3">
             <div className="hidden text-right sm:block">
