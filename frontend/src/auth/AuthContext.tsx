@@ -2,59 +2,130 @@ import { useEffect, useState } from 'react'
 import { useUser, useClerk, useAuth as useClerkAuth } from '@clerk/react'
 import { AuthContext } from './context'
 import type { User } from './context'
-import { fetchCurrentUser } from './currentUser'
+import { fetchCurrentUser, UserNotProvisioned } from './currentUser'
+
+/**
+ * Four states rather than a pair of booleans. Resolving the current user can
+ * now fail in two distinct ways, and "not provisioned" is not an error the
+ * person can do anything about by retrying.
+ */
+type Status =
+  | { kind: 'loading' }
+  | { kind: 'ready'; user: User | null }
+  | { kind: 'not-provisioned' }
+  | { kind: 'error'; message: string }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { user: clerkUser, isLoaded } = useUser()
   const { getToken } = useClerkAuth()
   const { signOut } = useClerk()
 
-  const [user, setUser] = useState<User | null>(null)
-  const [resolving, setResolving] = useState(true)
+  const [status, setStatus] = useState<Status>({ kind: 'loading' })
 
   useEffect(() => {
     if (!isLoaded) return
     let cancelled = false
 
-    async function resolve() {
+    async function resolve(): Promise<User | null> {
       if (!clerkUser) return null
       return fetchCurrentUser(
         {
           name: clerkUser.fullName,
           email: clerkUser.primaryEmailAddress?.emailAddress ?? null,
-          metadata: clerkUser.publicMetadata as {
-            role?: string
-            department?: string
-          },
         },
         getToken
       )
     }
 
-    resolve().then((resolved) => {
-      if (cancelled) return
-      setUser(resolved)
-      setResolving(false)
-    })
+    resolve()
+      .then((user) => {
+        if (!cancelled) setStatus({ kind: 'ready', user })
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return
+        if (cause instanceof UserNotProvisioned) {
+          setStatus({ kind: 'not-provisioned' })
+          return
+        }
+        setStatus({
+          kind: 'error',
+          message:
+            cause instanceof Error
+              ? cause.message
+              : 'Could not load your profile.',
+        })
+      })
 
     return () => {
       cancelled = true
     }
   }, [isLoaded, clerkUser, getToken])
 
-  if (!isLoaded || resolving) {
+  if (!isLoaded || status.kind === 'loading') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-paper">
+      <Centred>
         <p className="text-sm text-muted">Loading…</p>
-      </div>
+      </Centred>
+    )
+  }
+
+  if (status.kind === 'not-provisioned') {
+    return (
+      <Centred>
+        <h1 className="text-lg font-semibold text-ink">
+          Your account is not set up yet
+        </h1>
+        <p className="mt-2 text-sm text-muted">
+          You have signed in, but an administrator has not yet given your
+          account a role and department. Until they do, there is nothing here
+          for you to see.
+        </p>
+        <button
+          type="button"
+          onClick={() => signOut()}
+          className="mt-4 rounded border border-line px-3 py-1.5 text-sm hover:bg-paper"
+        >
+          Sign out
+        </button>
+      </Centred>
+    )
+  }
+
+  if (status.kind === 'error') {
+    return (
+      <Centred>
+        {/* role="alert" so this is announced rather than silently rendered */}
+        <div role="alert">
+          <h1 className="text-lg font-semibold text-ink">
+            We could not load your profile
+          </h1>
+          <p className="mt-2 text-sm text-muted">{status.message}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-4 rounded border border-line px-3 py-1.5 text-sm hover:bg-paper"
+        >
+          Try again
+        </button>
+      </Centred>
     )
   }
 
   return (
     <AuthContext.Provider
-      value={{ user, signIn: () => {}, signOut: () => signOut() }}
+      value={{ user: status.user, signIn: () => {}, signOut: () => signOut() }}
     >
       {children}
     </AuthContext.Provider>
+  )
+}
+
+/** Local only — not exported, so fast refresh stays happy. */
+function Centred({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-paper p-4">
+      <div className="w-full max-w-sm text-center">{children}</div>
+    </div>
   )
 }
