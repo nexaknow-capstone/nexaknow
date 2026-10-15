@@ -99,8 +99,9 @@ for convenience.
 **Crossing modules.** A module uses another module only through that
 module's application layer (its use cases or the ports it exposes).
 Never import another module's domain internals, adapters or database
-tables. For example, `knowledge` asks `identity` for an authorization
-decision; it does not read permission tables itself.
+tables. For example, `documents` gets the caller's role and department
+from `identity`'s application layer and evaluates its own access rules
+(docs/decisions/0009); it never reads Identity tables or domain types.
 
 ## Dependency direction
 

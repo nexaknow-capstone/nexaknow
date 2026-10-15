@@ -44,8 +44,11 @@ Specification (cited as "spec"); this skill does not add new ones.
   55).
 - Every protected **FastAPI** operation checks authorization in the
   backend (spec 21). The frontend is never the security boundary.
-- Authorization decisions belong to the Identity & Access module. Other
-  modules ask it; they do not re-implement permission logic.
+- Identity & Access owns user identity, roles, departments and user
+  management rules. Documents owns document access rules and evaluates
+  document visibility, using the caller's role and department from
+  Identity's application layer (docs/decisions/0009). No module reads
+  another module's tables or domain types to make permission decisions.
 - RBAC alone does not decide data visibility: access also depends on
   department, specific user, document policy and section policy.
   **Explicit deny overrides broader access** (spec 5).
