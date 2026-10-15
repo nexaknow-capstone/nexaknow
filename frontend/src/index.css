@@ -4,7 +4,7 @@
 @theme {
   --color-ink: #16202C;
   --color-muted: #5A6B7B;
-  --color-faint: #66757F;
+  --color-faint: #5E6B75;      /* 5.5:1 on white, 5.2:1 on paper — lightest text permitted */
   --color-line: #7F8D9C;
     --color-brand: #0D5C4B;
     --color-brand-soft: #E3EFEB;
