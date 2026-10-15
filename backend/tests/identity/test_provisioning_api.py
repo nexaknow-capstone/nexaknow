@@ -15,7 +15,7 @@ from app.identity.domain.users import Role, User
 from app.main import app
 from app.shared.infrastructure.request_session import get_session
 
-# fixtures client and sign_in_as come from tests/identity/conftest.py
+# fixtures client and sign_in_as come from tests/conftest.py
 
 
 def provision(client, user_id: str, role: str, department: str):

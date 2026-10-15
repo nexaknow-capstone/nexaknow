@@ -4,8 +4,23 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
 
+from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.audit.domain.events import AuditEvent
+from app.documents.adapters.outbound.persistence.models import (
+    DocumentAccessRuleRecord,
+    DocumentRecord,
+)
+from app.identity.adapters.inbound.authentication import get_authenticated_user_id
+from app.identity.adapters.outbound.persistence.models import UserRecord
+from app.identity.adapters.outbound.persistence.user_repository import (
+    SqlAlchemyUserRepository,
+)
+from app.identity.domain.users import Role, User
+from app.main import app
 from app.shared.infrastructure.config import load_environment
 from app.shared.infrastructure.database import create_database_engine
 
@@ -45,3 +60,47 @@ def migrated_engine():
         yield engine
         engine.dispose()
         command.downgrade(config, "base")
+
+
+# users seeded for API tests (Identity and Documents); ids use Clerk's user
+# id format, since users.id stores the Clerk user id
+SEEDED_USERS = (
+    User(id="user_admin", role=Role.SUPER_ADMIN, department="it"),
+    User(id="user_manager", role=Role.MANAGER, department="finance"),
+    User(id="user_employee", role=Role.EMPLOYEE, department="finance"),
+    User(id="user_other", role=Role.EMPLOYEE, department="hr"),
+)
+
+
+# seeds the migrated test database, runs the real app against it, and
+# afterwards removes all documents, audit events, users and
+# authentication overrides
+@pytest.fixture
+def client(migrated_engine, monkeypatch):
+    with Session(migrated_engine) as session:
+        repository = SqlAlchemyUserRepository(session)
+        for user in SEEDED_USERS:
+            repository.save(user)
+        session.commit()
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    with TestClient(app) as client:
+        yield client
+
+    app.dependency_overrides.clear()
+    with Session(migrated_engine) as session:
+        session.execute(delete(DocumentAccessRuleRecord))
+        session.execute(delete(DocumentRecord))
+        session.execute(delete(AuditEventRecord))
+        session.execute(delete(UserRecord))
+        session.commit()
+
+
+# replaces Clerk verification at the authentication boundary only;
+# everything after it (repository, use case, domain rule) is real
+@pytest.fixture
+def sign_in_as():
+    def sign_in(user_id: str) -> None:
+        app.dependency_overrides[get_authenticated_user_id] = lambda: user_id
+
+    return sign_in
