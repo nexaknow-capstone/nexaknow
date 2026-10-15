@@ -18,5 +18,18 @@ services:
       interval: 5s
       retries: 10
 
+  # malware scanner for document uploads (docs/decisions/0011). The first
+  # start downloads the signature database, which can take several minutes
+  clamav:
+    image: clamav/clamav:1.5
+    ports:
+      # clamd has no authentication: reachable only from this machine
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamav-signatures:/var/lib/clamav
+      # replaces only clamd.conf; the image's freshclam.conf is untouched
+      - ./docker/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+
 volumes:
   postgres-data:
+  clamav-signatures:

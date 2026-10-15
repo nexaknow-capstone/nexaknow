@@ -7,3 +7,5 @@ __pycache__/
 .env
 
 .DS_Store
+# safety net: document storage must live outside the repository (0012)
+.document-storage/

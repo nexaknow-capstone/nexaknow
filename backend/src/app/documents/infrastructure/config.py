@@ -1,0 +1,58 @@
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# importing the shared config loads the repository-root .env first
+from app.shared.infrastructure.config import load_environment
+
+load_environment()
+
+# a %VAR%, $VAR or ${VAR} left after expansion means the variable is unset
+UNRESOLVED_VARIABLE = re.compile(r"%[^%]+%|\$\{?\w+\}?")
+
+
+class DocumentConfigurationError(Exception):
+    pass
+
+
+# where original documents are stored (docs/decisions/0012). Required, with
+# no default, so files are never written somewhere unexpected. Environment
+# variables such as %LOCALAPPDATA% are expanded; an unresolved variable or
+# a relative path is rejected instead of becoming a literal folder name
+def get_document_storage_dir() -> Path:
+    raw = os.environ.get("DOCUMENT_STORAGE_DIR", "").strip()
+    if not raw:
+        raise DocumentConfigurationError("DOCUMENT_STORAGE_DIR is not set")
+    expanded = os.path.expanduser(os.path.expandvars(raw))
+    if UNRESOLVED_VARIABLE.search(expanded):
+        raise DocumentConfigurationError(
+            "DOCUMENT_STORAGE_DIR contains an environment variable that is not set"
+        )
+    path = Path(expanded)
+    if not path.is_absolute():
+        raise DocumentConfigurationError("DOCUMENT_STORAGE_DIR must be an absolute path")
+    return path
+
+
+@dataclass(frozen=True)
+class ClamAvSettings:
+    host: str
+    port: int
+    timeout_seconds: float
+
+
+# the scanner is required: without CLAMAV_HOST uploads are refused, never
+# accepted unscanned (docs/decisions/0011)
+def get_clamav_settings() -> ClamAvSettings:
+    host = os.environ.get("CLAMAV_HOST", "").strip()
+    if not host:
+        raise DocumentConfigurationError("CLAMAV_HOST is not set")
+    try:
+        port = int(os.environ.get("CLAMAV_PORT", "3310"))
+        timeout = float(os.environ.get("CLAMAV_TIMEOUT_SECONDS", "60"))
+    except ValueError:
+        raise DocumentConfigurationError("CLAMAV_PORT and CLAMAV_TIMEOUT_SECONDS must be numbers") from None
+    if not 0 < port < 65536 or timeout <= 0:
+        raise DocumentConfigurationError("CLAMAV_PORT or CLAMAV_TIMEOUT_SECONDS is out of range")
+    return ClamAvSettings(host=host, port=port, timeout_seconds=timeout)
