@@ -11,6 +11,10 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
+from app.documents.adapters.outbound.persistence.models import (
+    DocumentAccessRuleRecord,
+    DocumentRecord,
+)
 from app.identity.adapters.outbound.persistence.models import UserRecord
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -31,10 +35,12 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0002"]
+    assert script.get_heads() == ["0003"]
 
 
-@pytest.mark.parametrize("model", [UserRecord, AuditEventRecord])
+@pytest.mark.parametrize(
+    "model", [UserRecord, AuditEventRecord, DocumentRecord, DocumentAccessRuleRecord]
+)
 def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     sql = offline_sql(monkeypatch, "upgrade", "head")
     expected = CreateTable(model.__table__).compile(dialect=postgresql.dialect())
@@ -52,6 +58,15 @@ def test_downgrade_of_0002_drops_only_audit_events(monkeypatch):
     sql = offline_sql(monkeypatch, "downgrade", "0002:0001")
 
     assert "DROP TABLE audit_events" in sql
+    assert "DROP TABLE users" not in sql
+
+
+def test_downgrade_of_0003_drops_only_the_documents_tables(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0003:0002")
+
+    assert "DROP TABLE document_access_rules" in sql
+    assert "DROP TABLE documents" in sql
+    assert "DROP TABLE audit_events" not in sql
     assert "DROP TABLE users" not in sql
 
 
@@ -80,6 +95,21 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
         "target_id": True,
     }
 
+    documents = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("documents")}
+    optional = {"reviewed_by", "reviewed_at"}
+    assert documents == {
+        name: name in optional
+        for name in (
+            "id", "filename", "content_type", "size_bytes", "sha256", "storage_key",
+            "owning_department", "uploaded_by", "uploaded_at", "status",
+            "reviewed_by", "reviewed_at",
+        )
+    }
+    rules = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("document_access_rules")}
+    assert rules == dict.fromkeys(
+        ("document_id", "position", "effect", "subject_type", "subject_value"), False
+    )
+
     command.downgrade(alembic_config(), "base")
-    assert not inspect(engine).has_table("users")
-    assert not inspect(engine).has_table("audit_events")
+    for table in ("users", "audit_events", "documents", "document_access_rules"):
+        assert not inspect(engine).has_table(table)
