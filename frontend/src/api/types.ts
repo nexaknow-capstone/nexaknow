@@ -46,6 +46,36 @@ export type UploadResult = {
   message?: string
 }
 
+
+/** An audited action. Mirrors the backend's audit module: actor, action,
+ *  target where applicable, outcome and timestamp. */
+export type AuditEvent = {
+  id: string
+  timestamp: string
+  actorName: string
+  actorEmail: string
+  /** Role held at the time of the action, not the actor's role now. */
+  actorRole: string
+  action:
+    | 'sign_in'
+    | 'query'
+    | 'document_view'
+    | 'document_upload'
+    | 'document_delete'
+    | 'document_restore'
+    | 'role_change'
+    | 'permission_denied'
+  target?: string
+  outcome: 'success' | 'denied' | 'failed'
+  /** Free-text context. Never includes document content. */
+  detail?: string
+}
+
+export type AuditFilter = {
+  outcome?: 'success' | 'denied' | 'failed'
+  action?: AuditEvent['action']
+}
+
 export type CopilotApi = {
   ask(question: string, asker: Asker): Promise<Answer>
   listDocuments(asker: Asker): Promise<Document[]>
@@ -54,4 +84,5 @@ export type CopilotApi = {
   deleteDocument(id: string, asker: Asker): Promise<void>
   restoreDocument(id: string, asker: Asker): Promise<void>
   purgeDocument(id: string, asker: Asker): Promise<void>
+  listAuditEvents(filter: AuditFilter, asker: Asker): Promise<AuditEvent[]>
 }
