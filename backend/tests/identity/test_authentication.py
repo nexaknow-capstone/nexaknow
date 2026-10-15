@@ -81,4 +81,5 @@ def test_openapi_documents_bearer_auth_on_protected_endpoints_only():
     paths = schema["paths"]
     assert paths["/identity/users"]["post"]["security"] == [{"HTTPBearer": []}]
     assert paths["/identity/users/{target_id}"]["get"]["security"] == [{"HTTPBearer": []}]
+    assert paths["/identity/me"]["get"]["security"] == [{"HTTPBearer": []}]
     assert "security" not in paths["/health"]["get"]

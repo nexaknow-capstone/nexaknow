@@ -23,6 +23,7 @@ export function Documents() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<Document | null>(null)
+  const [selected, setSelected] = useState<Document | null>(null)
 
   const asker = {
     role: user?.role ?? 'employee',
@@ -142,7 +143,16 @@ export function Documents() {
             <tbody>
               {documents.map((d) => (
                 <tr key={d.id} className="border-b border-line">
-                  <td className="py-2 pr-4">{d.name}</td>
+                  <td className="py-2 pr-4">
+                    <button
+                      type="button"
+                      onClick={() => setSelected(d)}
+                      className="text-left text-brand underline"
+                    >
+                      {d.name}
+                      <span className="sr-only"> — view details</span>
+                    </button>
+                  </td>
                   <td className="py-2 pr-4 text-muted">{d.department}</td>
                   <td className="py-2 pr-4 capitalize text-muted">{d.sensitivity}</td>
 
@@ -207,6 +217,60 @@ export function Documents() {
           </table>
         )}
       </div>
+
+      {selected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="doc-title"
+          className="fixed inset-0 flex items-center justify-center bg-ink/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-md border border-line bg-white p-5">
+            <h3 id="doc-title" className="font-semibold">{selected.name}</h3>
+
+            <dl className="mt-3 flex flex-col gap-2 text-sm">
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Department</dt>
+                <dd>{selected.department}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Sensitivity</dt>
+                <dd className="capitalize">{selected.sensitivity}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Status</dt>
+                <dd className="capitalize">{selected.status}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Uploaded by</dt>
+                <dd>{selected.uploadedBy ?? 'Unknown'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Uploaded</dt>
+                <dd>{formatDate(selected.uploadedAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Cited in Copilot answers</dt>
+                <dd>
+                  {selected.citationCount === undefined ? (
+                    <span className="text-muted">Not yet available</span>
+                  ) : (
+                    selected.citationCount
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="mt-4 rounded-md border border-line px-4 py-2 text-sm font-semibold hover:bg-paper"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
 
       {confirming && (
         <div

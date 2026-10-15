@@ -8,6 +8,10 @@ from app.audit.application.ports import AuditLog
 from app.audit.infrastructure.dependencies import get_audit_log
 from app.identity.adapters.inbound.authentication import get_authenticated_user_id
 from app.identity.application.authorize_user_management import UserManagementDenied
+from app.identity.application.get_current_user import (
+    UserNotProvisioned,
+    get_current_user,
+)
 from app.identity.application.load_user_for_management import (
     UserNotFound,
     load_user_for_management,
@@ -38,8 +42,37 @@ class ProvisionUserRequest(BaseModel):
     department: str = Field(min_length=1, max_length=255)
 
 
+class CurrentUserResponse(BaseModel):
+    id: str
+    role: str
+    department: str
+
+
 def to_response(user: User) -> ManagedUserResponse:
     return ManagedUserResponse(id=user.id, role=user.role.value, department=user.department)
+
+
+# the caller's own profile: the id comes only from the verified Clerk
+# session (there is no user parameter), and role and department come from
+# PostgreSQL. no-store keeps personal data out of browser and proxy caches
+@router.get("/me", response_model=CurrentUserResponse)
+def get_me(
+    response: Response,
+    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+) -> CurrentUserResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        user = get_current_user(users, actor_id)
+    except UserNotProvisioned:
+        raise HTTPException(
+            status_code=403,
+            detail="User not provisioned",
+            headers={"Cache-Control": "no-store"},
+        )
+    return CurrentUserResponse(
+        id=user.id, role=user.role.value, department=user.department
+    )
 
 
 # HTTP only: the actor comes from the verified Clerk session, never from

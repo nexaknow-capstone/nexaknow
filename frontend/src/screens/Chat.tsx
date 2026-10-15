@@ -9,6 +9,22 @@ import { useAuth } from '../auth/useAuth'
  *  which department owns the material, or whether a document exists. */
 const DENIED = 'I don\u2019t have the information required to answer this question.'
 
+
+/** Starter prompts for an empty conversation. Scoped to what the asker can
+ *  reach, so nobody is invited to ask a question that will be refused. */
+function suggestionsFor(department?: string): string[] {
+  const first =
+    department === 'Finance'
+      ? 'What was the Q3 infrastructure budget?'
+      : 'What does the security policy say about handling company data?'
+
+  return [
+    first,
+    'How long do new staff have to complete security training?',
+    'Summarise the employee handbook.',
+  ]
+}
+
 type Message =
   | { role: 'user'; text: string }
   | { role: 'assistant'; answer: Answer }
@@ -91,6 +107,32 @@ export function Chat() {
           )}
         </div>
       </LiveRegion>
+
+      {messages.length === 0 && (
+        <div className="flex flex-col items-center gap-6 py-10 text-center">
+          <div>
+            <h2 className="text-xl font-semibold">Ask about your documents</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+              Answers come from documents you have access to, and cite the
+              sources they came from.
+            </p>
+          </div>
+
+          <ul className="grid w-full max-w-3xl gap-3 sm:grid-cols-3">
+            {suggestionsFor(user?.department).map((prompt) => (
+              <li key={prompt}>
+                <button
+                  type="button"
+                  onClick={() => send(prompt)}
+                  className="h-full w-full rounded-md border border-line bg-white p-4 text-left text-sm hover:border-brand hover:bg-brand-soft"
+                >
+                  {prompt}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {pending && <p className="text-muted text-sm">Searching documents…</p>}
 

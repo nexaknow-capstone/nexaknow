@@ -30,7 +30,7 @@ function App() {
 
       <Show when="signed-in">
         <AppShell screen={screen} onNavigate={setScreen}>
-          {screen === 'dashboard' && <Dashboard />}
+          {screen === 'dashboard' && <Dashboard onNavigate={setScreen} />}
           {screen === 'chat' && <Chat />}
           {screen === 'documents' && <Documents />}
           {screen === 'users' && <Admin />}
