@@ -27,3 +27,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# our code lives in src/app, so ruff sorts `app` imports as first-party
+src = ["src"]
