@@ -1,45 +1,82 @@
 import type { Role, User } from './context'
 
-/** What Clerk knows about the signed-in person. Identity only. */
+/** What Clerk knows about the signed-in person. Identity only — never RBAC. */
 export type ClerkIdentity = {
   name: string | null
   email: string | null
-  /** Read as a stand-in until the backend endpoint exists. Not authoritative. */
-  metadata: { role?: string; department?: string }
-}
-
-function toRole(value: string | undefined): Role {
-  return value === 'super_admin' || value === 'manager' ? value : 'employee'
 }
 
 /**
- * Resolves the signed-in user's role and department.
+ * The Clerk session is valid, but the person has no row in PostgreSQL, so the
+ * backend refuses every request (403 "User not provisioned").
  *
- * PostgreSQL is the source of truth for RBAC (agreed with Martin, 12 Oct).
- * Clerk authenticates; it does not decide what anyone may see. Until the
- * backend's current-user endpoint exists this reads Clerk publicMetadata as
- * a stand-in, which is explicitly temporary.
+ * This is deliberately its own error rather than a fallback to Employee. An
+ * unprovisioned person has no access at all, and showing them an Employee
+ * dashboard whose every request fails is worse than telling them plainly that
+ * their account is not set up.
+ */
+export class UserNotProvisioned extends Error {
+  constructor() {
+    super('User not provisioned')
+    this.name = 'UserNotProvisioned'
+  }
+}
+
+/** GET /api/identity/me — mirrors CurrentUserResponse on the backend. */
+type CurrentUserResponse = {
+  id: string
+  role: string
+  department: string
+}
+
+const ROLES: readonly string[] = ['super_admin', 'manager', 'employee']
+
+/**
+ * A role the backend sends that we do not recognise resolves to the least
+ * privileged one. The frontend is not the security boundary — the backend
+ * enforces whatever we render — but showing someone more than they hold is
+ * still a bug, so the default leans low rather than high.
+ */
+function toRole(value: string): Role {
+  return ROLES.includes(value) ? (value as Role) : 'employee'
+}
+
+/**
+ * Resolves the signed-in person's identity and their access.
  *
- * When the endpoint lands, only this function changes:
- *
- *   const res = await fetch(`${API}/users/me`, {
- *     headers: { Authorization: `Bearer ${await getToken()}` },
- *   })
- *
- * No screen or component touches the role's origin, so nothing else moves.
+ * The split matters: name and email come from Clerk, which authenticates;
+ * role and department come from PostgreSQL via the backend, which authorises.
+ * Clerk's publicMetadata is never consulted — two stores for the same fact
+ * drift, and the backend decides from PostgreSQL regardless (agreed with
+ * Martin, 12 Oct).
  */
 export async function fetchCurrentUser(
   identity: ClerkIdentity,
   getToken: () => Promise<string | null>
 ): Promise<User> {
-  // Deliberately unused until the backend endpoint exists. Keeping it in the
-  // signature means wiring it up changes this function body and nothing else.
-  void getToken
+  const token = await getToken()
+
+  // Relative path by design: nginx strips /api before forwarding, so the
+  // backend receives /identity/me, and the Vite dev proxy does the same
+  // locally. No host or port is baked into the bundle.
+  const response = await fetch('/api/identity/me', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    // The endpoint sends Cache-Control: no-store; this keeps the request
+    // side honest too, so a stale role is never read from the http cache.
+    cache: 'no-store',
+  })
+
+  if (response.status === 403) throw new UserNotProvisioned()
+  if (!response.ok) {
+    throw new Error(`Could not load your profile (${response.status}).`)
+  }
+
+  const data = (await response.json()) as CurrentUserResponse
 
   return {
     name: identity.name ?? identity.email ?? 'Unknown',
     email: identity.email ?? '',
-    role: toRole(identity.metadata.role),
-    department: identity.metadata.department ?? 'Unassigned',
+    role: toRole(data.role),
+    department: data.department,
   }
 }
