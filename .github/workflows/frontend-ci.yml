@@ -3,10 +3,10 @@ name: Frontend CI
 
 on:
   push:
-    paths: ['frontend/**']
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/shared-build-push.yml']
   pull_request:
     branches: [main]
-    paths: ['frontend/**']
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/shared-build-push.yml']
 
 permissions:
   contents: read
@@ -35,3 +35,4 @@ jobs:
       context: ./frontend
       ecr_repo: nexaknow-frontend
       build_args: VITE_CLERK_PUBLISHABLE_KEY=${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+# Clerk key comes from repo Variables (not Secrets): VITE_CLERK_PUBLISHABLE_KEY

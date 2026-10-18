@@ -16,6 +16,8 @@ FROM nginxinc/nginx-unprivileged:stable-alpine
 # Apply Alpine security fixes released after the base image was built
 # (base image ধরার পরে বের হওয়া security fix বসাও), then drop back to the nginx user
 USER 0
+# Bump this date to pull the latest Alpine security fixes (forces a fresh apk upgrade)
+ARG SECURITY_UPDATES_DATE=2026-10-18
 RUN apk upgrade --no-cache
 USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf
