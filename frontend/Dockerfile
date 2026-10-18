@@ -4,6 +4,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+# Clerk publishable key is baked in at build time (public, not a secret).
+# Fail the build if it is missing, instead of shipping a blank page.
+ARG VITE_CLERK_PUBLISHABLE_KEY
+ENV VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY
+RUN test -n "$VITE_CLERK_PUBLISHABLE_KEY" || (echo "VITE_CLERK_PUBLISHABLE_KEY missing" && exit 1)
 RUN npm run build
 
 # Stage 2: serve it with nginx, running as a non-root user on port 8080
