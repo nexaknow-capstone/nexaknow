@@ -35,3 +35,4 @@ jobs:
       context: ./frontend
       ecr_repo: nexaknow-frontend
       build_args: VITE_CLERK_PUBLISHABLE_KEY=${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+# Clerk key comes from repo Variables (not Secrets): VITE_CLERK_PUBLISHABLE_KEY
