@@ -56,3 +56,21 @@ def get_clamav_settings() -> ClamAvSettings:
     if not 0 < port < 65536 or timeout <= 0:
         raise DocumentConfigurationError("CLAMAV_PORT or CLAMAV_TIMEOUT_SECONDS is out of range")
     return ClamAvSettings(host=host, port=port, timeout_seconds=timeout)
+
+
+# 25 MiB (docs/decisions/0011); frontend/nginx.conf allows a little more
+# for the multipart envelope, so this check is the one users see
+DEFAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def get_max_upload_bytes() -> int:
+    raw = os.environ.get("DOCUMENT_MAX_UPLOAD_BYTES", "").strip()
+    if not raw:
+        return DEFAULT_MAX_UPLOAD_BYTES
+    try:
+        max_bytes = int(raw)
+    except ValueError:
+        raise DocumentConfigurationError("DOCUMENT_MAX_UPLOAD_BYTES must be a whole number") from None
+    if max_bytes <= 0:
+        raise DocumentConfigurationError("DOCUMENT_MAX_UPLOAD_BYTES must be positive")
+    return max_bytes

@@ -66,12 +66,8 @@ def upload_document(
     request: UploadRequest,
     max_bytes: int,
 ) -> Document:
-    try:
-        check_upload_allowed(uploader, request.owning_department)
-        _check_manager_rules(directory, uploader, request.access_rules)
-    except (UploadNotAllowed, RulesOutOfScope):
-        record_denial(audit, uploader.user_id, UPLOAD_ACTION)
-        raise
+    authorize_uploader(audit, uploader, request.owning_department)
+    authorize_access_rules(audit, directory, uploader, request.access_rules)
 
     content_type = validate_upload(request.filename, request.content, max_bytes)
 
@@ -110,8 +106,26 @@ def upload_document(
     return document
 
 
-def _check_manager_rules(
-    directory: UserDirectory, uploader: Principal, rules: tuple[AccessRule, ...]
+# the two authorization steps of an upload. upload_document runs both; the
+# HTTP adapter also calls them before it parses or reads anything else, so
+# an unauthorized caller is always denied and audited first. Calling them
+# twice is harmless: only denials are audited
+
+# may this caller upload into this department at all?
+def authorize_uploader(audit: AuditLog, uploader: Principal, owning_department: str) -> None:
+    try:
+        check_upload_allowed(uploader, owning_department)
+    except UploadNotAllowed:
+        record_denial(audit, uploader.user_id, UPLOAD_ACTION)
+        raise
+
+
+# are the proposed rules within a Manager's scope (docs/decisions/0009)?
+def authorize_access_rules(
+    audit: AuditLog,
+    directory: UserDirectory,
+    uploader: Principal,
+    rules: tuple[AccessRule, ...],
 ) -> None:
     if uploader.role is not ActorRole.MANAGER:
         return
@@ -122,6 +136,7 @@ def _check_manager_rules(
             else None
         )
         if not rule_within_manager_scope(rule, uploader.department, subject_department):
+            record_denial(audit, uploader.user_id, UPLOAD_ACTION)
             raise RulesOutOfScope(rule.subject_value)
 
 

@@ -6,6 +6,7 @@ import pytest
 from app.documents.application.file_validation import (
     FileTooLarge,
     InvalidUpload,
+    normalize_filename,
     validate_upload,
 )
 
@@ -68,3 +69,31 @@ def test_file_over_the_limit_is_rejected():
 
 def test_file_exactly_at_the_limit_is_accepted():
     assert validate_upload("edge.txt", b"x" * LIMIT, LIMIT) == "text/plain"
+
+
+@pytest.mark.parametrize(
+    ("raw", "name"),
+    [
+        ("report.pdf", "report.pdf"),
+        ("  report.pdf  ", "report.pdf"),
+        ("../../etc/report.pdf", "report.pdf"),
+        ("C:\\Users\\ana\\report.pdf", "report.pdf"),
+        ("informe año.pdf", "informe año.pdf"),
+    ],
+)
+def test_filename_keeps_only_the_last_path_segment(raw, name):
+    assert normalize_filename(raw) == name
+
+
+@pytest.mark.parametrize(
+    "raw", [None, "", "   ", "folder/", "..", "a/..", "x" * 252 + ".pdf", "bad\x00.pdf", "bad\n.pdf"]
+)
+def test_missing_long_or_unsafe_filenames_are_rejected(raw):
+    with pytest.raises(InvalidUpload):
+        normalize_filename(raw)
+
+
+def test_filename_at_the_length_limit_is_accepted():
+    name = "x" * 251 + ".pdf"
+
+    assert normalize_filename(name) == name

@@ -13,6 +13,7 @@ from app.documents.infrastructure.config import (
     DocumentConfigurationError,
     get_clamav_settings,
     get_document_storage_dir,
+    get_max_upload_bytes,
 )
 
 # storage adapter (temporary folders only; files are synthetic)
@@ -178,3 +179,26 @@ def test_invalid_clamav_settings_are_rejected(monkeypatch, port, timeout):
 
     with pytest.raises(DocumentConfigurationError):
         get_clamav_settings()
+
+
+# maximum upload size
+
+
+def test_max_upload_size_defaults_to_25_mib(monkeypatch):
+    monkeypatch.delenv("DOCUMENT_MAX_UPLOAD_BYTES", raising=False)
+
+    assert get_max_upload_bytes() == 26214400
+
+
+def test_max_upload_size_is_configurable(monkeypatch):
+    monkeypatch.setenv("DOCUMENT_MAX_UPLOAD_BYTES", "1024")
+
+    assert get_max_upload_bytes() == 1024
+
+
+@pytest.mark.parametrize("value", ["25MB", "1.5", "0", "-1"])
+def test_invalid_max_upload_size_is_rejected(monkeypatch, value):
+    monkeypatch.setenv("DOCUMENT_MAX_UPLOAD_BYTES", value)
+
+    with pytest.raises(DocumentConfigurationError):
+        get_max_upload_bytes()

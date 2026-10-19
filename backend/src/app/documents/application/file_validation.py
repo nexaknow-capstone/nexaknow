@@ -1,4 +1,5 @@
 import io
+import re
 import zipfile
 from pathlib import PurePath
 
@@ -65,3 +66,21 @@ def _check_office(content: bytes, main_part: str) -> None:
         raise InvalidUpload("Not a valid Office file") from None
     if "[Content_Types].xml" not in names or main_part not in names:
         raise InvalidUpload("Not a valid Office file")
+
+
+MAX_FILENAME_LENGTH = 255
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+# the display name kept for a document: only the last path segment of what
+# the browser sent (either separator), trimmed. Files are stored under
+# random keys, so this name never reaches the filesystem
+def normalize_filename(raw: str | None) -> str:
+    name = re.split(r"[\\/]", raw or "")[-1].strip()
+    if not name or name in {".", ".."}:
+        raise InvalidUpload("File name is missing")
+    if len(name) > MAX_FILENAME_LENGTH:
+        raise InvalidUpload("File name is too long")
+    if CONTROL_CHARACTERS.search(name):
+        raise InvalidUpload("File name contains invalid characters")
+    return name
