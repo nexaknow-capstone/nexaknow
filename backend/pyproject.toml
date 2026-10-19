@@ -14,6 +14,8 @@ dependencies = [
     "alembic",
     "clerk-backend-api>=7.0",
     "python-dotenv>=1.0",
+    # FastAPI needs it to parse multipart/form-data uploads (POST /documents)
+    "python-multipart>=0.0.20",
 ]
 
 [project.optional-dependencies]
@@ -27,3 +29,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# our code lives in src/app, so ruff sorts `app` imports as first-party
+src = ["src"]

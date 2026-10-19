@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.identity.adapters.outbound.persistence.models import UserRecord
 
-# fixtures client and sign_in_as come from tests/identity/conftest.py
+# fixtures client and sign_in_as come from tests/conftest.py
 
 
 def test_request_without_clerk_token_is_rejected(client, monkeypatch):
