@@ -3,10 +3,10 @@ name: Frontend CI
 
 on:
   push:
-    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/shared-build-push.yml']
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/frontend-build-check.yml', '.github/workflows/shared-build-push.yml']
   pull_request:
     branches: [main]
-    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/shared-build-push.yml']
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml', '.github/workflows/frontend-build-check.yml', '.github/workflows/shared-build-push.yml']
 
 permissions:
   contents: read
