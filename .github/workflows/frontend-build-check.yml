@@ -21,6 +21,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      # Unit and component tests (Vitest, jsdom). No backend or secrets needed.
+      - run: npm test
       # Type-check + production build. Catches broken imports and type errors.
       - run: npm run build
-      # No tests yet. Add "npm test" here when the frontend gets a test script.
