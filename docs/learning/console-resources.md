@@ -13,6 +13,7 @@
 | 2026-10-18 | Listener HTTPS:443 | arn:aws:elasticloadbalancing:ap-southeast-2:663505294237:listener/app/nexaknow-alb/7f7797f1b65c15c8/56ae68943d3a0e26 | ALB | forward → nexaknow-tg, cert উপরের ACM, policy ELBSecurityPolicy-TLS13-1-2-... |
 | 2026-10-18 | Listener HTTP:80 | ARN নিচের command দিয়ে | ALB | redirect → HTTPS:443, 301, host/path/query অক্ষত (যাচাই: curl -sI http://nexaknow.com/login) |
 | 2026-10-18 | A record (alias) | nexaknow.com → nexaknow-alb | Route 53 | alias, ALB-এর DNS nexaknow-alb-140136941.ap-southeast-2.elb.amazonaws.com |
+| 2026-10-20 | WAF (web ACL) | nexaknow-waf — arn:aws:wafv2:ap-southeast-2:663505294237:regional/webacl/nexaknow-waf/d4dbb1cb-3fe9-4188-a0b1-513901d7e74f | WAF & Shield, Sydney (Regional) | ALB-এ যুক্ত। ৪ rule: Core rule set (SizeRestrictions_BODY = Count), Known bad inputs, Amazon IP reputation, rate limit 2000/5min/IP Block। logging বন্ধ। ~$9/মাস |
 
 ## মনে রাখার কথা
 - Namecheap-এর verification email-এ ক্লিক (১৫ দিনের মধ্যে)
