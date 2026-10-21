@@ -10,42 +10,14 @@ export type Answer = {
   denied: boolean
 }
 
-export type Document = {
-  id: string
-  name: string
-  department: string
-  sensitivity: 'general' | 'internal' | 'confidential'
-  status: 'processing' | 'indexed' | 'failed'
-  uploadedBy?: string
-  uploadedAt?: string
-  /** How many Copilot answers have cited this document. Undefined until the
-   *  backend can supply it. The UI shows "Not yet available" rather than 0,
-   *  because zero citations and unknown are different facts. */
-  citationCount?: number
-  deletedBy?: string
-  deletedAt?: string
-  purgeAt?: string
-}
+// Documents are not modelled here: their single frontend type is
+// DocumentSummary in ./documents.ts, mirroring the real GET /documents.
 
 export type Asker = {
   role: string
   department: string
   name?: string
 }
-
-export type UploadRequest = {
-  file: File
-  department: string
-  sensitivity: 'general' | 'internal' | 'confidential'
-}
-
-export type UploadResult = {
-  id: string
-  name: string
-  status: 'processing' | 'indexed' | 'failed'
-  message?: string
-}
-
 
 /** An audited action. Mirrors the backend's audit module: actor, action,
  *  target where applicable, outcome and timestamp. */
@@ -76,13 +48,9 @@ export type AuditFilter = {
   action?: AuditEvent['action']
 }
 
+/** Contract of the mock that Chat and Audit still use until their backend
+ *  endpoints exist. Documents use the real API (./documents.ts) instead. */
 export type CopilotApi = {
   ask(question: string, asker: Asker): Promise<Answer>
-  listDocuments(asker: Asker): Promise<Document[]>
-  listDeletedDocuments(asker: Asker): Promise<Document[]>
-  uploadDocument(request: UploadRequest, asker: Asker): Promise<UploadResult>
-  deleteDocument(id: string, asker: Asker): Promise<void>
-  restoreDocument(id: string, asker: Asker): Promise<void>
-  purgeDocument(id: string, asker: Asker): Promise<void>
   listAuditEvents(filter: AuditFilter, asker: Asker): Promise<AuditEvent[]>
 }
