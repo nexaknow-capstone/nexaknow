@@ -1,23 +1,27 @@
 import { useEffect, useState } from 'react'
-import { FileText, MessageSquare, Upload, Users, ScrollText } from 'lucide-react'
-import { mockApi } from '../api/mock'
-import type { Document } from '../api/types'
+import { FileText, MessageSquare, Users, ScrollText } from 'lucide-react'
+import { listDocuments, type DocumentSummary } from '../api/documents'
 import { useAuth } from '../auth/useAuth'
+import { Button } from '../components/Button'
 import type { Screen } from '../components/AppShell'
+import {
+  STATUS_LABELS,
+  describeLoadError,
+  formatDate,
+  type LoadProblem,
+} from './documentDisplay'
 
 /** Shown for figures the backend cannot supply yet. Never rendered as 0 —
  *  unknown and zero are different facts, and this system's whole claim is
  *  that it does not state things it cannot support. */
 const UNKNOWN = 'Not yet available'
 
-function formatDate(iso?: string) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleDateString('en-AU', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
+/** Same rule as the Documents screen: one state at a time, so a failure never
+ *  shows counts as if they were real. */
+type Load =
+  | { kind: 'loading' }
+  | { kind: 'ready'; documents: DocumentSummary[] }
+  | { kind: 'error'; problem: LoadProblem }
 
 function Stat({
   label,
@@ -64,46 +68,35 @@ function Action({
 }
 
 export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
-  const { user } = useAuth()
-  const [documents, setDocuments] = useState<Document[]>([])
-  const [loading, setLoading] = useState(true)
+  // counts come from the documents the backend returns for this token; the
+  // role below only chooses which shortcuts and figures to show
+  const { user, getToken, signOut } = useAuth()
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    mockApi
-      .listDocuments({
-        role: user?.role ?? 'employee',
-        department: user?.department ?? '',
+    listDocuments(getToken)
+      .then((documents) => {
+        if (!cancelled) setLoad({ kind: 'ready', documents })
       })
-      .then((docs) => {
-        if (cancelled) return
-        setDocuments(docs)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setDocuments([])
-        setLoading(false)
+      .catch((error: unknown) => {
+        if (!cancelled) setLoad({ kind: 'error', problem: describeLoadError(error) })
       })
     return () => {
       cancelled = true
     }
-  }, [user])
+  }, [getToken, attempt])
+
+  function retry() {
+    setLoad({ kind: 'loading' })
+    setAttempt((n) => n + 1)
+  }
 
   const isAdmin = user?.role === 'super_admin'
   const isEmployee = user?.role === 'employee'
 
-  const pending = documents.filter((d) => d.status === 'processing').length
-  const confidential = documents.filter(
-    (d) => d.sensitivity === 'confidential'
-  ).length
-
-  const recent = [...documents]
-    .filter((d) => d.uploadedAt)
-    .sort((a, b) => (b.uploadedAt ?? '').localeCompare(a.uploadedAt ?? ''))
-    .slice(0, 5)
-
-  if (loading) {
+  if (load.kind === 'loading') {
     return <p className="text-sm text-muted">Loading dashboard…</p>
   }
 
@@ -138,51 +131,23 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
         </button>
       )}
 
-      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Documents you can access" value={documents.length} />
-        <Stat label="Pending processing" value={pending} />
-        {isAdmin ? (
-          <>
-            <Stat label="Confidential" value={confidential} />
-            <Stat label="Copilot queries today" unknown />
-          </>
-        ) : (
-          <>
-            <Stat label="Department" value={user?.department} />
-            <Stat label="Your recent questions" unknown />
-          </>
-        )}
-      </dl>
-
-      <div>
-        <h3 className="font-semibold">Recently added</h3>
-        {recent.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">
-            Nothing uploaded yet. Add a document to get started.
-          </p>
-        ) : (
-          <table className="mt-3 w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-line">
-                <th scope="col" className="py-2 pr-4 font-semibold">Name</th>
-                <th scope="col" className="py-2 pr-4 font-semibold">Department</th>
-                <th scope="col" className="py-2 pr-4 font-semibold">Added by</th>
-                <th scope="col" className="py-2 font-semibold">Added</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((d) => (
-                <tr key={d.id} className="border-b border-line">
-                  <td className="py-2 pr-4">{d.name}</td>
-                  <td className="py-2 pr-4 text-muted">{d.department}</td>
-                  <td className="py-2 pr-4 text-muted">{d.uploadedBy ?? '—'}</td>
-                  <td className="py-2 text-muted">{formatDate(d.uploadedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      {load.kind === 'error' ? (
+        <div role="alert">
+          <p className="text-sm text-deny">{load.problem.message}</p>
+          {load.problem.action === 'retry' && (
+            <Button variant="secondary" onClick={retry}>Try again</Button>
+          )}
+          {load.problem.action === 'sign-in' && (
+            <Button variant="secondary" onClick={signOut}>Sign in again</Button>
+          )}
+        </div>
+      ) : (
+        <DocumentOverview
+          documents={load.documents}
+          isAdmin={isAdmin}
+          department={user?.department}
+        />
+      )}
 
       <div>
         <h3 className="font-semibold">Quick actions</h3>
@@ -199,13 +164,6 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
             Icon={FileText}
             onClick={() => onNavigate('documents')}
           />
-          {!isEmployee && (
-            <Action
-              label="Upload a document"
-              Icon={Upload}
-              onClick={() => onNavigate('documents')}
-            />
-          )}
           {isAdmin && (
             <Action
               label="Manage users"
@@ -223,5 +181,67 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
         </div>
       </div>
     </div>
+  )
+}
+
+function DocumentOverview({
+  documents,
+  isAdmin,
+  department,
+}: {
+  documents: DocumentSummary[]
+  isAdmin: boolean
+  department?: string
+}) {
+  const count = (status: DocumentSummary['status']) =>
+    documents.filter((d) => d.status === status).length
+  // the backend already returns the newest first
+  const recent = documents.slice(0, 5)
+
+  return (
+    <>
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Documents you can access" value={documents.length} />
+        <Stat label={STATUS_LABELS.pending_approval} value={count('pending_approval')} />
+        <Stat label={STATUS_LABELS.approved} value={count('approved')} />
+        <Stat label={STATUS_LABELS.rejected} value={count('rejected')} />
+        {isAdmin ? (
+          <Stat label="Copilot queries today" unknown />
+        ) : (
+          <>
+            <Stat label="Department" value={department} />
+            <Stat label="Your recent questions" unknown />
+          </>
+        )}
+      </dl>
+
+      <div>
+        <h3 className="font-semibold">Recently added</h3>
+        {recent.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">No documents to show yet.</p>
+        ) : (
+          <table className="mt-3 w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-line">
+                <th scope="col" className="py-2 pr-4 font-semibold">File</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Department</th>
+                <th scope="col" className="py-2 pr-4 font-semibold">Status</th>
+                <th scope="col" className="py-2 font-semibold">Added</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recent.map((d) => (
+                <tr key={d.id} className="border-b border-line">
+                  <td className="py-2 pr-4">{d.filename}</td>
+                  <td className="py-2 pr-4 text-muted">{d.owningDepartment}</td>
+                  <td className="py-2 pr-4 text-muted">{STATUS_LABELS[d.status]}</td>
+                  <td className="py-2 text-muted">{formatDate(d.uploadedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
   )
 }

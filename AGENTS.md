@@ -719,6 +719,19 @@ Document:
 
 Do not document every trivial implementation detail.
 
+### Decision Records
+
+Decision records live in `docs/decisions/` as `NNNN-short-title.md`,
+using the format in `docs/decisions/README.md`.
+
+- Before a significant architectural, security, data, AI/RAG or
+  infrastructure change, consult the relevant decision records and the
+  Master Product Specification's decision register. Do not contradict an
+  Accepted record; propose a new record that supersedes it instead.
+- When the developer approves a significant decision, record it in the
+  same PR as the change it governs.
+- Leave open questions marked as pending; do not resolve them silently.
+
 Learning documentation should evolve alongside meaningful project
 milestones rather than being written only after the entire application
 is complete.
