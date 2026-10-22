@@ -8,6 +8,8 @@ x-backend-env: &backend-env
   CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
   CLERK_AUTHORIZED_PARTIES: ${CLERK_AUTHORIZED_PARTIES:-https://nexaknow.com}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  CLAMAV_HOST: clamav
+  DOCUMENT_STORAGE_DIR: /var/nexaknow/documents
 
 services:
   postgres:
@@ -38,6 +40,8 @@ services:
   backend:
     image: ${REGISTRY:-663505294237.dkr.ecr.ap-southeast-2.amazonaws.com}/nexaknow-backend:${BACKEND_TAG:-missing}
     environment: *backend-env
+    volumes:
+      - documents:/var/nexaknow/documents
     ports:
       - "127.0.0.1:8000:8000"   # host-only, for curl tests; not reachable from outside
     depends_on:
@@ -66,6 +70,15 @@ services:
     command: ["sh", "-c", "echo 'job-worker placeholder (spec section 20)'; sleep infinity"]
     mem_limit: 32m
     restart: unless-stopped
+
+  clamav:                       # virus scanner for document uploads (ADR 0011)
+    image: clamav/clamav:1.5
+    volumes:
+      - clamav-signatures:/var/lib/clamav
+      - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    mem_limit: 1536m
+    restart: unless-stopped
+
 
   # ---------------- Monitoring (the wall TV and its helpers) ----------------
 
@@ -149,3 +162,5 @@ volumes:
   promdata:
   lokidata:
   grafanadata:
+  documents:
+  clamav-signatures:

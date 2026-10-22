@@ -91,14 +91,14 @@ resource "aws_iam_role_policy" "ec2_backup_write" {
         Sid      = "WriteAndReadBackups"
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
-        Resource = "${aws_s3_bucket.backups.arn}/postgres/*"
+        Resource = ["${aws_s3_bucket.backups.arn}/postgres/*", "${aws_s3_bucket.backups.arn}/nightly/*"]
       },
       {
         Sid       = "ListBackups"
         Effect    = "Allow"
         Action    = "s3:ListBucket"
         Resource  = aws_s3_bucket.backups.arn
-        Condition = { StringLike = { "s3:prefix" = "postgres/*" } }
+        Condition = { StringLike = { "s3:prefix" = ["postgres/*", "nightly/*"] } }
       },
     ]
   })
