@@ -21,17 +21,28 @@ from app.identity.application.provision_user import (
     UserAlreadyProvisioned,
     provision_user,
 )
-from app.identity.domain.users import Role, User
+from app.identity.application.set_job_title import set_job_title
+from app.identity.domain.users import InvalidJobTitle, Role, User
 from app.identity.infrastructure.dependencies import get_user_repository
 from app.shared.infrastructure.request_session import get_session
 
 router = APIRouter(prefix="/identity", tags=["identity"])
+
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 class ManagedUserResponse(BaseModel):
     id: str
     role: str
     department: str
+    job_title: str | None
+
+
+# the target and the actor are not in the body: the target is in the path
+# and the actor comes from the verified Clerk session. null clears the title;
+# the use case validates it after the actor is authorized
+class JobTitleRequest(BaseModel):
+    job_title: str | None
 
 
 # the actor is not part of the body: it always comes from the verified
@@ -42,19 +53,25 @@ class ProvisionUserRequest(BaseModel):
     department: str = Field(min_length=1, max_length=255)
 
 
+# job_title is descriptive profile data (docs/decisions/0015); it never
+# feeds authorization, which uses role and department only
 class CurrentUserResponse(BaseModel):
     id: str
     role: str
     department: str
+    job_title: str | None
 
 
 def to_response(user: User) -> ManagedUserResponse:
-    return ManagedUserResponse(id=user.id, role=user.role.value, department=user.department)
+    return ManagedUserResponse(
+        id=user.id, role=user.role.value, department=user.department, job_title=user.job_title
+    )
 
 
 # the caller's own profile: the id comes only from the verified Clerk
-# session (there is no user parameter), and role and department come from
-# PostgreSQL. no-store keeps personal data out of browser and proxy caches
+# session (there is no user parameter), and role, department and job title
+# come from PostgreSQL. no-store keeps personal data out of browser and
+# proxy caches
 @router.get("/me", response_model=CurrentUserResponse)
 def get_me(
     response: Response,
@@ -71,7 +88,7 @@ def get_me(
             headers={"Cache-Control": "no-store"},
         )
     return CurrentUserResponse(
-        id=user.id, role=user.role.value, department=user.department
+        id=user.id, role=user.role.value, department=user.department, job_title=user.job_title
     )
 
 
@@ -121,3 +138,35 @@ def provision(
     if not result.created:
         response.status_code = status.HTTP_200_OK
     return to_response(result.user)
+
+
+# Super Admin only (docs/decisions/0015). One transaction: the title and its
+# audit event commit together; a denial commits only its audit event.
+# Unauthorized callers get 403 before the target is looked up, so they
+# cannot learn whether a user exists
+@router.put("/users/{target_id}/job-title", response_model=ManagedUserResponse)
+def put_job_title(
+    target_id: str,
+    body: JobTitleRequest,
+    response: Response,
+    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+    session: Annotated[Session, Depends(get_session)],
+) -> ManagedUserResponse:
+    try:
+        user = set_job_title(users, audit, actor_id, target_id, body.job_title)
+    except UserManagementDenied:
+        session.commit()
+        raise HTTPException(
+            status_code=403, detail="User management not allowed", headers=NO_STORE
+        ) from None
+    except UserNotFound:
+        raise HTTPException(status_code=404, detail="User not found", headers=NO_STORE) from None
+    except InvalidJobTitle as error:
+        # the messages are fixed strings from the domain, never input
+        raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
+
+    session.commit()
+    response.headers.update(NO_STORE)
+    return to_response(user)

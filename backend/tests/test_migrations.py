@@ -35,17 +35,39 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0003"]
+    assert script.get_heads() == ["0004"]
 
 
-@pytest.mark.parametrize(
-    "model", [UserRecord, AuditEventRecord, DocumentRecord, DocumentAccessRuleRecord]
-)
+@pytest.mark.parametrize("model", [AuditEventRecord, DocumentRecord, DocumentAccessRuleRecord])
 def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     sql = offline_sql(monkeypatch, "upgrade", "head")
     expected = CreateTable(model.__table__).compile(dialect=postgresql.dialect())
 
     assert " ".join(str(expected).split()) in sql
+
+
+# users is created in 0001 and gets job_title in 0004; together they must
+# give exactly the columns of UserRecord
+def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+
+    assert (
+        "CREATE TABLE users ( id VARCHAR NOT NULL, role VARCHAR NOT NULL, "
+        "department VARCHAR NOT NULL, PRIMARY KEY (id) )"
+    ) in sql
+    assert "ALTER TABLE users ADD COLUMN job_title VARCHAR(100)" in sql
+    assert [c.name for c in UserRecord.__table__.columns] == [
+        "id", "role", "department", "job_title"
+    ]
+    assert str(UserRecord.__table__.c.job_title.type) == "VARCHAR(100)"
+
+
+def test_upgrade_to_0004_only_adds_the_job_title_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0003:0004")
+
+    assert "ALTER TABLE users ADD COLUMN job_title VARCHAR(100)" in sql
+    assert "DROP" not in sql
+    assert "UPDATE users" not in sql
 
 
 def test_downgrade_drops_users_table(monkeypatch):
@@ -59,6 +81,13 @@ def test_downgrade_of_0002_drops_only_audit_events(monkeypatch):
 
     assert "DROP TABLE audit_events" in sql
     assert "DROP TABLE users" not in sql
+
+
+def test_downgrade_of_0004_drops_only_the_job_title_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0004:0003")
+
+    assert "ALTER TABLE users DROP COLUMN job_title" in sql
+    assert "DROP TABLE" not in sql
 
 
 def test_downgrade_of_0003_drops_only_the_documents_tables(monkeypatch):
@@ -82,8 +111,12 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
 
     command.upgrade(alembic_config(), "head")
     columns = {c["name"]: c for c in inspect(engine).get_columns("users")}
-    assert set(columns) == {"id", "role", "department"}
-    assert all(not column["nullable"] for column in columns.values())
+    assert set(columns) == {"id", "role", "department", "job_title"}
+    # only the job title is optional; role and department stay required
+    assert {name: c["nullable"] for name, c in columns.items()} == {
+        "id": False, "role": False, "department": False, "job_title": True
+    }
+    assert columns["job_title"]["type"].length == 100
 
     audit = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("audit_events")}
     assert audit == {
