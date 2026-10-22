@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.audit.adapters.inbound.api import router as audit_router
 from app.documents.adapters.inbound.api import router as documents_router
 from app.identity.adapters.inbound.api import router as identity_router
 from app.shared.infrastructure.config import get_database_url
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Secure Enterprise AI Copilot", lifespan=lifespan)
 app.include_router(identity_router)
 app.include_router(documents_router)
+app.include_router(audit_router)
 
 
 # lets people and tooling confirm the backend is running;
