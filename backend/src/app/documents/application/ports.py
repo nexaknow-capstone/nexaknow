@@ -13,6 +13,10 @@ class DocumentRepository(Protocol):
 
     def get(self, document_id: UUID) -> Document | None: ...
 
+    # get, and hold the document until the transaction ends, so two
+    # concurrent reviews cannot both see it pending (docs/decisions/0017)
+    def get_for_update(self, document_id: UUID) -> Document | None: ...
+
     def list_for(self, principal: Principal) -> list[Document]: ...
 
 

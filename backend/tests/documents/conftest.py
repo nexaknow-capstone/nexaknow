@@ -19,6 +19,9 @@ class FakeDocumentRepository:
     def get(self, document_id: UUID) -> Document | None:
         return self.documents.get(document_id)
 
+    def get_for_update(self, document_id: UUID) -> Document | None:
+        return self.get(document_id)
+
     # follows the port contract: the same visibility as the domain rule
     def list_for(self, principal: Principal) -> list[Document]:
         return [d for d in self.documents.values() if is_listed_for(d, principal)]

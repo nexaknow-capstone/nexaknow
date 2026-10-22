@@ -30,6 +30,12 @@ class SqlAlchemyDocumentRepository:
         record = self._session.get(DocumentRecord, document_id)
         return record_to_document(record) if record else None
 
+    # SELECT ... FOR UPDATE: a second reviewer waits for the first one's
+    # commit and then reads the reviewed status
+    def get_for_update(self, document_id: UUID) -> Document | None:
+        record = self._session.get(DocumentRecord, document_id, with_for_update=True)
+        return record_to_document(record) if record else None
+
     # inserts or updates the document; its rule rows are replaced to match
     def save(self, document: Document) -> None:
         self._session.merge(document_to_record(document))

@@ -2,14 +2,17 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.documents.adapters.outbound.persistence.document_repository import (
     SqlAlchemyDocumentRepository,
 )
-from app.documents.adapters.outbound.persistence.models import DocumentAccessRuleRecord
+from app.documents.adapters.outbound.persistence.models import (
+    DocumentAccessRuleRecord,
+    DocumentRecord,
+)
 from app.documents.domain.access_policy import (
     AccessRule,
     ActorRole,
@@ -125,6 +128,30 @@ def test_rejection_is_stored(session, repository):
 
 def test_unknown_document_returns_none(repository):
     assert repository.get(uuid4()) is None
+
+
+def test_unknown_document_returns_none_for_update(repository):
+    assert repository.get_for_update(uuid4()) is None
+
+
+# a reviewer holds the row until their transaction ends, so a second
+# reviewer cannot read it as pending at the same time (docs/decisions/0017).
+# Two real connections; the committed row is removed afterwards
+def test_get_for_update_blocks_a_second_reviewer(migrated_engine):
+    document = upload(MANAGER, [], 1)
+    with Session(migrated_engine) as setup:
+        SqlAlchemyDocumentRepository(setup).save(document)
+        setup.commit()
+    try:
+        with Session(migrated_engine) as first, Session(migrated_engine) as second:
+            assert SqlAlchemyDocumentRepository(first).get_for_update(document.id) == document
+            second.execute(text("SET LOCAL lock_timeout = '200ms'"))
+            with pytest.raises(OperationalError, match="lock"):
+                SqlAlchemyDocumentRepository(second).get_for_update(document.id)
+    finally:
+        with Session(migrated_engine) as cleanup:
+            cleanup.execute(delete(DocumentRecord).where(DocumentRecord.id == document.id))
+            cleanup.commit()
 
 
 def test_two_documents_cannot_share_a_storage_key(session, repository):

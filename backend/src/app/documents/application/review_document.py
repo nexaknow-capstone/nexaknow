@@ -58,7 +58,7 @@ def _load_for_review(
     except ReviewNotAllowed:
         record_denial(audit, reviewer.user_id, action, str(document_id))
         raise
-    document = documents.get(document_id)
+    document = documents.get_for_update(document_id)
     if document is None:
         raise DocumentNotFound(document_id)
     return document
