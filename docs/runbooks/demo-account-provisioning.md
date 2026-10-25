@@ -1,10 +1,15 @@
 # Demo account provisioning
 
-How to give demo users a role and department so role-filtered document
-listing can be tried. This follows decision 0007: roles and departments
-live only in PostgreSQL, and every change goes through the audited
-`POST /identity/users` endpoint. Do not insert `users` rows by hand or
-with scripts; that would skip both authorization and the audit trail.
+How to set up demo users and walk through the product: provisioning,
+approval, deletion, offboarding and the Copilot. Roles and departments
+live only in PostgreSQL (decision 0007), and every change goes through an
+audited endpoint or the Users screen that calls it. Do not insert `users`
+rows by hand or with scripts; that would skip both authorization and the
+audit trail.
+
+Migrations 0007 (offboarding) and 0008 (conversation history) must be
+applied first; follow `local-database-migration.md` (backup, then
+approval).
 
 Run these steps only against the database you intend to change, and
 never paste tokens, passwords or keys into chats, tickets or commits.
@@ -27,21 +32,21 @@ audit event yet.
 
 ## 3. Provision each demo account
 
-1. Sign in to the frontend as the Super Admin.
-2. In the browser console run `await window.Clerk.session.getToken()`.
-3. Open the backend's `/docs`, choose **Authorize** and paste the token
-   there. Clerk tokens expire after about a minute, so fetch a fresh one
-   when a call returns 401.
-4. Call `POST /identity/users` once per account:
+1. Sign in to the frontend as the Super Admin and open **Users**.
+2. Under **Give a Clerk user access**, paste the exact Clerk user id
+   (`user_…`, no spaces), choose the role and type the department, then
+   **Add user**. The list reloads with the new person.
 
-       {"user_id": "user_…", "role": "manager", "department": "finance"}
+Roles are `super_admin`, `manager` or `employee`. Departments are stored
+lowercase and trimmed (decision 0016), so `Finance` and `finance` are the
+same department; use the same name in access rules.
 
-   Roles are `super_admin`, `manager` or `employee`. Use the same
-   lowercase department names everywhere: access rules match them
-   exactly, so `Finance` and `finance` are different departments.
-
-A Super Admin may provision anyone; a Manager may provision only
-Employees in their own department.
+The screen calls `POST /identity/users`. The endpoint can also be called
+from the backend's `/docs` (**Authorize** with a fresh token from
+`await window.Clerk.session.getToken()` in the browser console; tokens
+expire after about a minute). A Super Admin may provision anyone; a
+Manager may provision only Employees in their own department, and only
+through the API.
 
 | Response | Meaning |
 |---|---|
@@ -52,18 +57,17 @@ Employees in their own department.
 
 Repeating a call with the same details is safe.
 
-## 4. Set business titles (optional)
+## 4. Set business titles and change access (optional)
 
-As the Super Admin, open **Profile** in the frontend, enter your title
-(for example `CEO`) and choose **Save job title**; leave it empty to remove
-it. The header shows the new title at once (docs/decisions/0018).
+As the Super Admin, open **Users**: each person's row has **Role**,
+**Department** and **Job title**; **Save changes** stores them (your own
+role and department cannot be changed). Your own title can also be set
+under **Profile**.
 
-For other people, call `PUT /identity/users/{user_id}/job-title`, for
-example `{"job_title": "CEO"}`; `{"job_title": null}` clears it. Swagger at
-`/docs` needs a fresh Clerk token: tokens expire after about a minute, and
-an expired one is answered 401.
 The title is display data only and never changes what anyone may access
-(docs/decisions/0015). Changes are audited as `user.job_title_change`.
+(docs/decisions/0015). Changes are audited as `user.job_title_change` and
+`user.access_change`; the new role applies from the person's next
+request.
 
 ## 5. Verify
 
@@ -113,17 +117,46 @@ To replace the proposed rules on approval, call
    `python -m app.documents.infrastructure.reapply_purge_ledger --ledger-dir <folder>`
    (dry run), then with `--apply`, before starting the backend.
 
-## 8. Try the Copilot (synthetic documents only)
+## 8. Try offboarding (docs/decisions/0023)
 
-1. In your untracked `.env`, set `OPENAI_API_KEY` (never commit it),
-   `OPENAI_CHAT_MODEL` (the model you chose) and
-   `KNOWLEDGE_INDEXING_ENABLED=true`; restart the backend. Migration 0006
-   must be applied first (backup and approval as in
-   `local-database-migration.md`).
-2. Upload and approve a synthetic document; within a minute its index state
-   becomes `indexed` (`GET /knowledge/status`).
+1. As the Super Admin, open **Users**, choose **Disable account** on a demo
+   person and then **Confirm disable**. The row shows **Disabled**.
+2. That person, still signed in to Clerk, reloads the app: they see "Your
+   account has been disabled" and can only sign out. Every API call they
+   make is refused with 403 and audited as `user.disabled_access`.
+3. **Re-enable account** restores access on their next request. Both
+   changes appear in the **Audit log** (`user.disable`, `user.enable`).
+
+Their Clerk session itself is not revoked; NexaKnow refuses it.
+
+## 9. Try the Copilot (synthetic documents only)
+
+1. Configure OpenAI as described in `openai-integration-test.md` (your
+   own key in the untracked `.env`, never committed) and restart the
+   backend.
+2. Upload and approve a synthetic document. On the **Documents** screen
+   (reload it to refresh), an approved document says whether it is
+   "Available to the Copilot"; indexing runs every
+   `KNOWLEDGE_INDEXING_INTERVAL_SECONDS` (60 by default). Without a provider it says "Waiting: the AI provider is not
+   configured yet"; an unreadable file gives a reason. A Super Admin can
+   choose **Prepare for the Copilot again** in the document's details.
 3. As an Employee of that department, ask a question in **Copilot**: the
-   answer cites the document. Ask about something the documents do not say:
-   the Copilot refuses instead of guessing. An Employee of another
+   answer cites the document. Ask about something the documents do not
+   say: the Copilot refuses instead of guessing. An Employee of another
    department gets no answer from it.
-4. Every question appears in the **Audit log** as `ai.ask`, without its text.
+4. Ask a follow-up ("and for managers?") in the same conversation. The
+   conversation appears on the left; open it again later, or **Delete** it
+   (**Confirm delete**).
+5. Move that Employee to another department (Users screen) and reopen the
+   conversation: the earlier answer is shown as hidden, because its source
+   is no longer theirs to see (decision 60).
+6. The **Audit log** shows `ai.ask` for each question (never its text) and
+   `ai.conversation_delete` for deletions.
+
+## Known limitations
+
+- Sign-in and sign-out happen in Clerk and are not in NexaKnow's audit log.
+- A Manager's proposed access rules can be replaced on approval only
+  through the API (section 6).
+- Document versions/replacement, duplicate detection, comparison and
+  report generation are not implemented yet.
