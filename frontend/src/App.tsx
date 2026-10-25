@@ -6,6 +6,7 @@ import { Chat } from './screens/Chat'
 import { Documents } from './screens/Documents'
 import { Admin } from './screens/Admin'
 import { Audit } from './screens/Audit'
+import { Profile } from './screens/Profile'
 
 function App() {
   const [screen, setScreen] = useState<Screen>('dashboard')
@@ -35,6 +36,7 @@ function App() {
           {screen === 'documents' && <Documents />}
           {screen === 'users' && <Admin />}
           {screen === 'audit' && <Audit />}
+          {screen === 'profile' && <Profile />}
         </AppShell>
       </Show>
     </>
