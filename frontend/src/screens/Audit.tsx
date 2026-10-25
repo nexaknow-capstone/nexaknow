@@ -1,229 +1,209 @@
-import { useCallback, useEffect, useState } from 'react'
-import { mockApi, ApiError } from '../api/mock'
-import type { AuditEvent, AuditFilter } from '../api/types'
+import { useEffect, useState } from 'react'
+import {
+  MAX_AUDIT_EVENTS,
+  listAuditEvents,
+  type AuditEvent,
+  type AuditFilter,
+  type AuditOutcome,
+} from '../api/audit'
+import { ApiError } from '../api/http'
 import { useAuth } from '../auth/useAuth'
-import { RoleBadge } from '../components/RoleBadge'
-import type { Role } from '../auth/context'
+import { Button } from '../components/Button'
+import type { LoadProblem } from './documentDisplay'
 
-const ACTION_LABELS: Record<AuditEvent['action'], string> = {
-  sign_in: 'Sign in',
-  query: 'Copilot query',
-  document_view: 'Document viewed',
-  document_upload: 'Document uploaded',
-  document_delete: 'Document deleted',
-  document_restore: 'Document restored',
-  role_change: 'Role changed',
-  permission_denied: 'Permission denied',
+/** Readable names for the actions the backend records today. An action
+ *  not listed here is shown by its stored name, never hidden. */
+const ACTION_LABELS: Record<string, string> = {
+  'user.provision': 'User provisioned',
+  'user.job_title_change': 'Job title changed',
+  'document.upload': 'Document uploaded',
+  'document.approve': 'Document approved',
+  'document.reject': 'Document rejected',
+  'document.upload_blocked': 'Upload blocked by malware scan',
+  'document.scan_failed': 'Upload not scanned',
+  'audit.read': 'Audit log read',
 }
 
-function formatTime(iso: string) {
+const OUTCOME_LABELS: Record<AuditOutcome, string> = {
+  success: 'Success',
+  denied: 'Denied',
+}
+
+type Load =
+  | { kind: 'loading' }
+  | { kind: 'ready'; events: AuditEvent[] }
+  | { kind: 'error'; problem: LoadProblem }
+
+function describeAuditError(error: unknown): LoadProblem {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return { message: 'Your session has expired. Sign in again to see the audit log.', action: 'sign-in' }
+    }
+    if (error.status === 403) {
+      return { message: 'You do not have access to the audit log.', action: null }
+    }
+  }
+  return { message: 'Could not load the audit log. Please try again.', action: 'retry' }
+}
+
+function formatTime(iso: string): string {
   return new Date(iso).toLocaleString('en-AU', {
     day: 'numeric',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
   })
 }
 
+/**
+ * The real audit trail (GET /audit/events, docs/decisions/0019). Super Admin
+ * only; the backend decides and audits refused reads. Shows exactly what is
+ * stored, newest first; no mock data, and nothing kept from an earlier load
+ * when a new one fails.
+ */
 export function Audit() {
-  const { user } = useAuth()
-  const [events, setEvents] = useState<AuditEvent[]>([])
+  const { getToken, signOut } = useAuth()
   const [filter, setFilter] = useState<AuditFilter>({})
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<AuditEvent | null>(null)
-
-  const load = useCallback(() => {
-    mockApi
-      .listAuditEvents(filter, {
-        role: user?.role ?? 'employee',
-        department: user?.department ?? '',
-      })
-      .then((rows) => {
-        setError(null)
-        setEvents(rows)
-        setLoading(false)
-      })
-      .catch((err) => {
-        setError(
-          err instanceof ApiError && err.status === 403
-            ? 'You do not have permission to view the audit log.'
-            : 'Could not load the audit log. Please try again.'
-        )
-        setEvents([])
-        setLoading(false)
-      })
-  }, [user, filter])
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    load()
-  }, [load])
+    let cancelled = false
+    listAuditEvents(getToken, filter)
+      .then((events) => {
+        if (!cancelled) setLoad({ kind: 'ready', events })
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setLoad({ kind: 'error', problem: describeAuditError(error) })
+      })
+    // a newer filter or retry replaces this request; its late answer is
+    // ignored so it cannot overwrite the current one
+    return () => {
+      cancelled = true
+    }
+  }, [getToken, filter, attempt])
+
+  function changeFilter(change: AuditFilter) {
+    setLoad({ kind: 'loading' })
+    setFilter((current) => ({ ...current, ...change }))
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <div>
         <h2 className="text-xl font-semibold">Audit log</h2>
         <p className="mt-1 text-sm text-muted">
-          Every action is recorded, including denied ones. Entries cannot be
-          edited or removed.
+          Sensitive actions recorded by the backend, including refused ones. Entries cannot be
+          edited or removed. The newest {MAX_AUDIT_EVENTS} matching events are shown.
         </p>
       </div>
 
       <div className="flex flex-wrap gap-4">
         <div className="flex flex-col gap-1">
-          <label htmlFor="outcome" className="text-sm font-semibold">
-            Outcome
-          </label>
+          <label htmlFor="audit-outcome" className="text-sm font-semibold">Outcome</label>
           <select
-            id="outcome"
+            id="audit-outcome"
             value={filter.outcome ?? ''}
-            onChange={(e) =>
-              setFilter((f) => ({
-                ...f,
-                outcome: (e.target.value || undefined) as AuditFilter['outcome'],
-              }))
-            }
-            className="min-h-11 rounded border border-line px-2 text-sm"
+            onChange={(e) => changeFilter({ outcome: (e.target.value || undefined) as AuditOutcome | undefined })}
+            className="min-h-11 rounded border border-line bg-white px-2 text-sm"
           >
             <option value="">All outcomes</option>
             <option value="success">Success</option>
             <option value="denied">Denied</option>
-            <option value="failed">Failed</option>
           </select>
         </div>
-
         <div className="flex flex-col gap-1">
-          <label htmlFor="action" className="text-sm font-semibold">
-            Action
-          </label>
+          <label htmlFor="audit-action" className="text-sm font-semibold">Action</label>
           <select
-            id="action"
+            id="audit-action"
             value={filter.action ?? ''}
-            onChange={(e) =>
-              setFilter((f) => ({
-                ...f,
-                action: (e.target.value || undefined) as AuditEvent['action'],
-              }))
-            }
-            className="min-h-11 rounded border border-line px-2 text-sm"
+            onChange={(e) => changeFilter({ action: e.target.value || undefined })}
+            className="min-h-11 rounded border border-line bg-white px-2 text-sm"
           >
             <option value="">All actions</option>
             {Object.entries(ACTION_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+              <option key={value} value={value}>{label}</option>
             ))}
           </select>
         </div>
       </div>
 
-      {loading && <p className="text-sm text-muted">Loading audit log…</p>}
-      {error && <p className="text-sm text-deny">{error}</p>}
+      {load.kind === 'loading' && <p className="text-sm text-muted">Loading audit log…</p>}
 
-      {!loading && !error && events.length === 0 && (
-        <p className="text-sm text-muted">No events match those filters.</p>
-      )}
-
-      {!loading && !error && events.length > 0 && (
-        <table className="w-full border-collapse text-left text-sm">
-          <thead>
-            <tr className="border-b border-line">
-              <th scope="col" className="py-2 pr-4 font-semibold">When</th>
-              <th scope="col" className="py-2 pr-4 font-semibold">Who</th>
-              <th scope="col" className="py-2 pr-4 font-semibold">Role at time</th>
-              <th scope="col" className="py-2 pr-4 font-semibold">Action</th>
-              <th scope="col" className="py-2 pr-4 font-semibold">Outcome</th>
-              <th scope="col" className="py-2 font-semibold">Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((e) => (
-              <tr key={e.id} className="border-b border-line">
-                <td className="py-2 pr-4 whitespace-nowrap text-muted">
-                  {formatTime(e.timestamp)}
-                </td>
-                <td className="py-2 pr-4">{e.actorName}</td>
-                <td className="py-2 pr-4">
-                  <RoleBadge role={e.actorRole as Role} />
-                </td>
-                <td className="py-2 pr-4">{ACTION_LABELS[e.action]}</td>
-                <td className="py-2 pr-4">
-                  {e.outcome === 'denied' ? (
-                    <span className="font-semibold text-deny">Denied</span>
-                  ) : e.outcome === 'failed' ? (
-                    <span className="text-warn">Failed</span>
-                  ) : (
-                    <span className="text-muted">Success</span>
-                  )}
-                </td>
-                <td className="py-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelected(e)}
-                    className="text-sm text-brand underline"
-                  >
-                    View
-                    <span className="sr-only">
-                      {' '}details for {ACTION_LABELS[e.action]} by {e.actorName}
-                    </span>
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      {selected && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="event-title"
-          className="fixed inset-0 flex items-center justify-center bg-ink/40 p-4"
-        >
-          <div className="w-full max-w-md rounded-md border border-line bg-white p-5">
-            <h3 id="event-title" className="font-semibold">
-              {ACTION_LABELS[selected.action]}
-            </h3>
-            <dl className="mt-3 flex flex-col gap-2 text-sm">
-              <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">When</dt>
-                <dd>{formatTime(selected.timestamp)}</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Actor</dt>
-                <dd>{selected.actorName} · {selected.actorEmail}</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Role at time of action</dt>
-                <dd><RoleBadge role={selected.actorRole as Role} /></dd>
-              </div>
-              {selected.target && (
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Target</dt>
-                  <dd>{selected.target}</dd>
-                </div>
-              )}
-              <div>
-                <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Outcome</dt>
-                <dd className="capitalize">{selected.outcome}</dd>
-              </div>
-              {selected.detail && (
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-faint">Detail</dt>
-                  <dd>{selected.detail}</dd>
-                </div>
-              )}
-            </dl>
-            <button
-              type="button"
-              onClick={() => setSelected(null)}
-              className="mt-4 rounded-md border border-line px-4 py-2 text-sm font-semibold hover:bg-paper"
+      {load.kind === 'error' && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="text-sm text-deny">{load.problem.message}</p>
+          {load.problem.action === 'retry' && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setLoad({ kind: 'loading' })
+                setAttempt((n) => n + 1)
+              }}
             >
-              Close
-            </button>
-          </div>
+              Try again
+            </Button>
+          )}
+          {load.problem.action === 'sign-in' && (
+            <Button variant="secondary" onClick={signOut}>Sign in again</Button>
+          )}
         </div>
+      )}
+
+      {load.kind === 'ready' && load.events.length === 0 && (
+        <p className="text-sm text-muted">
+          {filter.action || filter.outcome ? 'No events match those filters.' : 'No events have been recorded yet.'}
+        </p>
+      )}
+
+      {load.kind === 'ready' && load.events.length > 0 && (
+        <>
+          <p className="text-xs text-muted" aria-live="polite">
+            {load.events.length === MAX_AUDIT_EVENTS
+              ? `Showing the newest ${MAX_AUDIT_EVENTS} events. Use the filters to narrow them down.`
+              : `${load.events.length} ${load.events.length === 1 ? 'event' : 'events'}.`}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-line">
+                  <th scope="col" className="py-2 pr-4 font-semibold">When</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Actor</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Action</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">Outcome</th>
+                  <th scope="col" className="py-2 font-semibold">Target</th>
+                </tr>
+              </thead>
+              <tbody>
+                {load.events.map((e) => (
+                  <tr key={e.id} className="border-b border-line align-top">
+                    <td className="py-2 pr-4 whitespace-nowrap text-muted">
+                      <time dateTime={e.occurredAt}>{formatTime(e.occurredAt)}</time>
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-xs break-all">{e.actorId}</td>
+                    <td className="py-2 pr-4">
+                      {ACTION_LABELS[e.action] ?? e.action}
+                      {ACTION_LABELS[e.action] && (
+                        <span className="block font-mono text-xs text-faint">{e.action}</span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {e.outcome === 'denied' ? (
+                        <span className="font-semibold text-deny">{OUTCOME_LABELS.denied}</span>
+                      ) : (
+                        <span className="text-muted">{OUTCOME_LABELS.success}</span>
+                      )}
+                    </td>
+                    <td className="py-2 font-mono text-xs break-all text-muted">{e.targetId ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   )
