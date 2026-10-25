@@ -46,7 +46,9 @@ def test_super_admin_provisions_user_and_audit_event_together(
     response = provision(client, "user_new", "manager", "hr")
 
     assert response.status_code == 201
-    assert response.json() == {"id": "user_new", "role": "manager", "department": "hr"}
+    assert response.json() == {
+        "id": "user_new", "role": "manager", "department": "hr", "job_title": None
+    }
     assert stored_user(migrated_engine, "user_new") == User(
         id="user_new", role=Role.MANAGER, department="hr"
     )
@@ -131,6 +133,49 @@ def test_invalid_role_is_rejected(client, sign_in_as):
     sign_in_as("user_admin")
 
     assert provision(client, "user_new", "owner", "it").status_code == 422
+
+
+# users.id must equal the Clerk session's user id exactly; an id with
+# spaces or a placeholder would be stored but could never sign in
+@pytest.mark.parametrize(
+    "user_id",
+    [
+        " user_2xYzAbCdEfGhIjKlMnOpQrStUv",
+        "user_2xYzAbCdEfGhIjKlMnOpQrStUv ",
+        "user_2xYzAbCdEfGhIjKlMnOpQrStUv\n",
+        "PEGA_AQUI_EL_CLERK_USER_ID",
+        "",
+        "user_",
+        "USER_abc",
+        "user-abc",
+        "user_abc def",
+        "user_abc!",
+        "user_ñandu",
+        "user_" + "a" * 251,
+    ],
+)
+def test_malformed_clerk_user_id_is_rejected_and_nothing_is_stored(
+    client, sign_in_as, migrated_engine, user_id
+):
+    sign_in_as("user_admin")
+
+    response = provision(client, user_id, "employee", "hr")
+
+    assert response.status_code == 422
+    assert stored_user(migrated_engine, user_id) is None
+    assert stored_user(migrated_engine, user_id.strip()) is None
+    assert stored_events(migrated_engine) == []
+
+
+def test_real_shaped_clerk_user_id_is_accepted(client, sign_in_as, migrated_engine):
+    sign_in_as("user_admin")
+
+    response = provision(client, "user_2xYzAbCdEfGhIjKlMnOpQrStUv", "manager", "finance")
+
+    assert response.status_code == 201
+    assert stored_user(migrated_engine, "user_2xYzAbCdEfGhIjKlMnOpQrStUv") == User(
+        id="user_2xYzAbCdEfGhIjKlMnOpQrStUv", role=Role.MANAGER, department="finance"
+    )
 
 
 # sends the pending user row to PostgreSQL inside the request's transaction,

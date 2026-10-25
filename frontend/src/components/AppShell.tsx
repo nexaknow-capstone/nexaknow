@@ -10,9 +10,10 @@ import {
   ScrollText,
   PanelLeftClose,
   PanelLeftOpen,
+  UserCircle,
 } from 'lucide-react'
 
-export type Screen = 'dashboard' | 'chat' | 'documents' | 'users' | 'audit'
+export type Screen = 'dashboard' | 'chat' | 'documents' | 'users' | 'audit' | 'profile'
 
 type NavItem = {
   id: Screen
@@ -27,6 +28,7 @@ const NAV: NavItem[] = [
   { id: 'documents', label: 'Documents', Icon: FileText },
   { id: 'users', label: 'Users', Icon: Users, adminOnly: true },
   { id: 'audit', label: 'Audit log', Icon: ScrollText, adminOnly: true },
+  { id: 'profile', label: 'Profile', Icon: UserCircle },
 ]
 
 export function AppShell({
@@ -198,7 +200,11 @@ export function AppShell({
           <div className="flex items-center gap-3">
             <div className="hidden text-right sm:block">
               <p className="text-sm font-semibold leading-tight">{user?.name}</p>
-              <p className="text-xs text-muted">{user?.department}</p>
+              {/* job title is profile data from the backend; the badge
+                  beside it shows the security role */}
+              <p className="text-xs text-muted">
+                {[user?.jobTitle, user?.department].filter(Boolean).join(' · ')}
+              </p>
             </div>
             {user && <RoleBadge role={user.role} />}
             <button

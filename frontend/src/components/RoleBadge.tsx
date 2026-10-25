@@ -1,10 +1,5 @@
 import type { Role } from '../auth/context'
-
-const LABELS: Record<Role, string> = {
-  super_admin: 'Super Admin',
-  manager: 'Manager',
-  employee: 'Employee',
-}
+import { ROLE_LABELS } from '../auth/roleLabels'
 
 /**
  * Elevated access is marked by a stronger border, not a "higher" colour —
@@ -20,7 +15,7 @@ export function RoleBadge({ role }: { role: Role }) {
         (elevated ? 'border-brand text-brand' : 'border-line text-muted')
       }
     >
-      {LABELS[role]}
+      {ROLE_LABELS[role]}
       {elevated && <span className="sr-only"> — elevated access</span>}
     </span>
   )

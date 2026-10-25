@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { apiGet, ApiError } from './http'
+import { apiGet, apiPostForm, ApiError } from './http'
 
 const token = async () => 'session-token'
 
@@ -131,4 +131,79 @@ describe('apiGet', () => {
     await expect(apiGet('documents', token)).rejects.toThrow(/start with/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
+})
+
+describe('apiPostForm', () => {
+  function form() {
+    const data = new FormData()
+    data.append('owning_department', 'finance')
+    return data
+  }
+
+  it('sends an authenticated multipart POST and returns the JSON body', async () => {
+    const { fetchMock } = respondWith({ status: 201, json: async () => ({ id: 'd1' }) })
+    const body = form()
+
+    expect(await apiPostForm('/documents', body, token)).toEqual({ id: 'd1' })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/documents')
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(body)
+    expect(init.cache).toBe('no-store')
+    const headers = init.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer session-token')
+    // the browser must set the multipart boundary itself
+    expect(Object.keys(headers).map((h) => h.toLowerCase())).not.toContain('content-type')
+  })
+
+  it('sends nothing without a token', async () => {
+    const { fetchMock } = respondWith({ status: 201 })
+
+    const error = await failure(apiPostForm('/documents', form(), async () => null))
+
+    expect(error.kind).toBe('no-token')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the backend detail of a failed upload, without putting it in the message', async () => {
+    respondWith({ status: 422, json: async () => ({ detail: 'File was blocked by malware scanning' }) })
+
+    const error = await failure(apiPostForm('/documents', form(), token))
+
+    expect(error.status).toBe(422)
+    expect(error.detail).toBe('File was blocked by malware scanning')
+    expect(error.message).not.toContain('malware')
+  })
+
+  it.each([
+    ['a validation list', async () => ({ detail: [{ loc: ['body'], msg: 'x' }] })],
+    ['an over-long text', async () => ({ detail: 'x'.repeat(201) })],
+    ['no detail', async () => ({ error: 'boom' })],
+    ['a body that is not JSON', async () => { throw new SyntaxError('<html>') }],
+  ])('keeps no detail for %s', async (_case, json) => {
+    respondWith({ status: 500, json })
+
+    const error = await failure(apiPostForm('/documents', form(), token))
+
+    expect(error.status).toBe(500)
+    expect(error.detail).toBeNull()
+  })
+
+  it('reports a network failure without a status', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+
+    const error = await failure(apiPostForm('/documents', form(), token))
+
+    expect(error.kind).toBe('network')
+  })
+})
+
+// GET requests still never read error bodies
+it('apiGet keeps no detail from an error body', async () => {
+  const { read } = respondWith({ status: 403, json: async () => ({ detail: 'Access denied' }) })
+
+  const error = await failure(apiGet('/documents', token))
+
+  expect(error.detail).toBeNull()
+  expect(read).not.toHaveBeenCalled()
 })

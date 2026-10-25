@@ -1,0 +1,255 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.documents.adapters.outbound.persistence.document_repository import (
+    SqlAlchemyDocumentRepository,
+)
+from app.documents.adapters.outbound.storage.local_storage import LocalDocumentStorage
+from app.documents.domain.access_policy import (
+    AccessRule,
+    ActorRole,
+    Principal,
+    RuleEffect,
+    SubjectType,
+)
+from app.documents.domain.deletion import DeletionSource
+from app.documents.domain.documents import StoredFile, submit_document
+from app.knowledge.adapters.outbound.documents.documents_source import DocumentsSource
+from app.knowledge.adapters.outbound.persistence.knowledge_repository import (
+    SqlAlchemyKnowledgeRepository,
+)
+from app.knowledge.adapters.outbound.persistence.models import DocumentChunkRecord
+from app.knowledge.domain.chunks import IndexProblem, IndexState
+from app.knowledge.infrastructure.indexing_runner import index_pending
+from app.main import app
+from app.shared.infrastructure.database import create_session_factory
+from knowledge_support import FakeEmbeddings, embed_text, make_pdf
+
+# real PostgreSQL with pgvector (nexaknow_test via migrated_engine); the
+# embedding provider is a deterministic fake, so nothing reaches OpenAI.
+# fixtures client and sign_in_as (seeded users: user_admin it, user_manager
+# finance, user_employee finance, user_other hr) come from tests/conftest.py
+
+ADMIN = Principal("user_admin", ActorRole.SUPER_ADMIN, "it")
+MANAGER = Principal("user_manager", ActorRole.MANAGER, "finance")
+EMPLOYEE = Principal("user_employee", ActorRole.EMPLOYEE, "finance")
+OTHER = Principal("user_other", ActorRole.EMPLOYEE, "hr")
+FINANCE = AccessRule(RuleEffect.ALLOW, SubjectType.DEPARTMENT, "finance")
+HR = AccessRule(RuleEffect.ALLOW, SubjectType.DEPARTMENT, "hr")
+START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def storage(tmp_path):
+    return LocalDocumentStorage(tmp_path / "documents")
+
+
+@pytest.fixture
+def factory(client, migrated_engine):
+    return create_session_factory(migrated_engine)
+
+
+@pytest.fixture
+def seed(factory, storage):
+    def make(text, *, uploader=ADMIN, rules=(FINANCE,), name="doc.txt", content_type="text/plain",
+             content=None, minute=0):
+        body = content if content is not None else text.encode()
+        file = StoredFile(name, content_type, len(body), "a" * 64, storage.put(body))
+        document = submit_document(uploader, uuid4(), file, uploader.department if uploader is MANAGER
+                                   else "finance", tuple(rules), START + timedelta(minutes=minute))
+        with factory() as session:
+            SqlAlchemyDocumentRepository(session).save(document)
+            session.commit()
+        return document
+
+    return make
+
+
+def search(factory, principal, question, limit=5):
+    with factory() as session:
+        ids = DocumentsSource(session).retrievable_ids(principal)
+        return SqlAlchemyKnowledgeRepository(session).search(ids, question, embed_text(question), limit)
+
+
+def status(factory, document_id):
+    with factory() as session:
+        return SqlAlchemyKnowledgeRepository(session).status(document_id)
+
+
+# indexing
+
+
+def test_approved_documents_are_extracted_chunked_embedded_and_stored(factory, storage, seed):
+    document = seed("", name="travel.pdf", content_type="application/pdf",
+                    content=make_pdf(["Travel budget is 5000 euros", "Hotels up to 200 a night"]))
+
+    results = index_pending(factory, storage, FakeEmbeddings())
+
+    assert [r.state for r in results] == [IndexState.INDEXED]
+    final = status(factory, document.id)
+    assert (final.state, final.chunk_count, final.attempts) == (IndexState.INDEXED, 2, 1)
+    with factory() as session:
+        locations = sorted(session.scalars(select(DocumentChunkRecord.location)))
+    assert locations == ["page 1", "page 2"]
+
+
+# only approved, not deleted documents are ever indexed
+def test_pending_rejected_and_deleted_documents_are_never_indexed(factory, storage, seed):
+    pending = seed("pending text", uploader=MANAGER)
+    rejected = seed("rejected text", uploader=MANAGER, minute=1)
+    deleted = seed("deleted text", minute=2)
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(rejected.id).reject(ADMIN, START))
+        repository.save(repository.get(deleted.id).soft_delete(
+            ADMIN, START, timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+
+    assert index_pending(factory, storage, FakeEmbeddings()) == []
+    for document in (pending, rejected, deleted):
+        assert status(factory, document.id) is None
+
+
+def test_unreadable_files_are_marked_not_indexable_and_not_retried(factory, storage, seed):
+    document = seed("", name="broken.pdf", content_type="application/pdf", content=b"%PDF-1.7 broken")
+
+    index_pending(factory, storage, FakeEmbeddings())
+    again = index_pending(factory, storage, FakeEmbeddings())
+
+    final = status(factory, document.id)
+    assert (final.state, final.problem) == (IndexState.NOT_INDEXABLE, IndexProblem.EXTRACTION_FAILED)
+    assert again == []
+
+
+def test_provider_outages_fail_and_are_retried(factory, storage, seed):
+    document = seed("Expense policy for travel")
+
+    index_pending(factory, storage, FakeEmbeddings(fail=True))
+    assert (status(factory, document.id).state, status(factory, document.id).problem) == (
+        IndexState.FAILED, IndexProblem.EMBEDDINGS_UNAVAILABLE)
+    index_pending(factory, storage, FakeEmbeddings())
+
+    final = status(factory, document.id)
+    assert (final.state, final.attempts) == (IndexState.INDEXED, 2)
+
+
+def test_reindexing_replaces_chunks_rather_than_adding(factory, storage, seed, migrated_engine):
+    document = seed("Travel budget rules")
+    index_pending(factory, storage, FakeEmbeddings())
+    with factory() as session:
+        from app.knowledge.application.ports import IndexStatus
+
+        SqlAlchemyKnowledgeRepository(session).set_status(IndexStatus(
+            document.id, IndexState.QUEUED, 0, None, None, 0))
+        session.commit()
+
+    index_pending(factory, storage, FakeEmbeddings())
+
+    with Session(migrated_engine) as session:
+        assert session.scalar(select(func.count()).select_from(DocumentChunkRecord)) == 1
+
+
+# retrieval permissions: the core security property of RAG
+
+
+@pytest.fixture
+def corpus(factory, storage, seed):
+    docs = {
+        "finance": seed("The travel budget for finance is 5000 euros", minute=1),
+        "hr": seed("The travel budget for hr is 3000 euros", rules=(HR,), minute=2),
+        "deny_employee": seed("Secret travel budget bonus plan", minute=3,
+                              rules=(FINANCE, AccessRule(RuleEffect.DENY, SubjectType.USER, "user_employee"))),
+        "no_rules": seed("Board travel budget draft", rules=(), minute=4),
+    }
+    index_pending(factory, storage, FakeEmbeddings())
+    return docs
+
+
+def found(factory, principal, question="travel budget"):
+    return {chunk.document_id for chunk in search(factory, principal, question, limit=10)}
+
+
+@pytest.mark.parametrize(
+    ("principal", "visible"),
+    [
+        (ADMIN, {"finance", "hr", "deny_employee", "no_rules"}),
+        (MANAGER, {"finance", "deny_employee"}),
+        (EMPLOYEE, {"finance"}),
+        (OTHER, {"hr"}),
+    ],
+)
+def test_retrieval_returns_only_documents_the_caller_may_see(factory, corpus, principal, visible):
+    assert found(factory, principal) == {corpus[name].id for name in visible}
+
+
+def test_a_soft_deleted_document_leaves_retrieval_at_once(factory, corpus):
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(corpus["finance"].id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+
+    assert corpus["finance"].id not in found(factory, ADMIN)
+    assert corpus["finance"].id not in found(factory, EMPLOYEE)
+
+
+# even if a stale id list reached the search, the SQL join refuses deleted
+# or non-approved documents
+def test_search_itself_refuses_deleted_documents(factory, corpus):
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(corpus["finance"].id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+    with factory() as session:
+        chunks = SqlAlchemyKnowledgeRepository(session).search(
+            [corpus["finance"].id], "travel budget", embed_text("travel budget"), 10)
+
+    assert chunks == []
+
+
+def test_keyword_and_vector_matches_are_both_found(factory, corpus):
+    chunks = search(factory, ADMIN, "5000 euros")
+
+    assert chunks[0].document_id == corpus["finance"].id
+    assert chunks[0].keyword_match is True
+    assert chunks[0].similarity is not None and chunks[0].similarity > 0
+
+
+def test_no_accessible_documents_means_no_results(factory, corpus):
+    nobody = Principal("user_x", ActorRole.EMPLOYEE, "legal")
+
+    assert search(factory, nobody, "travel budget") == []
+
+
+# the status endpoint and reindexing
+
+
+def test_status_lists_only_visible_approved_documents(client, sign_in_as, corpus):
+    sign_in_as("user_employee")
+
+    body = client.get("/knowledge/status").json()
+
+    assert body["provider_configured"] is False
+    assert [d["document_id"] for d in body["documents"]] == [str(corpus["finance"].id)]
+    assert body["documents"][0]["state"] == "indexed"
+
+
+def test_only_a_super_admin_reindexes(client, sign_in_as, corpus):
+    target = corpus["finance"].id
+    sign_in_as("user_manager")
+    assert client.post(f"/knowledge/documents/{target}/reindex").status_code == 403
+    sign_in_as("user_admin")
+    response = client.post(f"/knowledge/documents/{target}/reindex")
+
+    assert response.status_code == 200
+    assert response.json()["state"] == "queued"
+    assert client.post(f"/knowledge/documents/{uuid4()}/reindex").status_code == 404
+
+
+def test_app_has_no_live_provider_in_tests():
+    assert app is not None

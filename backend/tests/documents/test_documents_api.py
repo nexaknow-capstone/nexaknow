@@ -40,6 +40,7 @@ LISTING_FIELDS = {
     "status",
     "reviewed_by",
     "reviewed_at",
+    "deletion_request",
 }
 
 
@@ -111,6 +112,22 @@ def test_each_caller_sees_only_documents_the_policy_allows(
     sign_in_as(caller)
 
     assert listed_ids(client) == {documents[name] for name in visible}
+
+
+# a job title is display data (docs/decisions/0015): giving an Employee the
+# title "CEO" changes nothing in what they may see
+def test_a_job_title_does_not_change_the_listing(client, sign_in_as, documents):
+    sign_in_as("user_employee")
+    without_title = listed_ids(client)
+    sign_in_as("user_admin")
+    assert client.put(
+        "/identity/users/user_employee/job-title", json={"job_title": "CEO"}
+    ).status_code == 200
+
+    sign_in_as("user_employee")
+    with_title = listed_ids(client)
+
+    assert with_title == without_title == {documents["approved_for_finance"]}
 
 
 def test_listing_exposes_no_storage_details_or_access_rules(client, sign_in_as, documents):

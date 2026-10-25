@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { Documents } from './Documents'
 import { AuthContext, type AuthValue } from '../auth/context'
-import { MANAGER, backendDocument, renderSignedIn, respondWith } from './testSupport'
+import { EMPLOYEE, MANAGER, SUPER_ADMIN, backendDocument, renderSignedIn, respondWith } from './testSupport'
 
 const approved = backendDocument({
   id: '0b6d5c1e-8f2a-4c3b-9d4e-5f6a7b8c9d0e',
@@ -111,20 +111,33 @@ describe('Documents screen', () => {
     renderSignedIn(<Documents />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('You do not have access to documents.')
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
-  it('offers no sensitivity, upload, delete, recycle bin, restore or purge', async () => {
+  it('offers an Employee no upload, sensitivity, delete, recycle bin, restore or purge', async () => {
     respondWith({ status: 200, body: [approved, pending] })
+
+    renderSignedIn(<Documents />, { user: EMPLOYEE })
+    await screen.findByText('Handbook.docx')
+
+    expect(screen.queryByRole('heading', { name: 'Upload a document' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/sensitivity|confidential|internal|recycle bin|restore|purge|delete/i)
+    ).not.toBeInTheDocument()
+    const buttons = screen.getAllByRole('button').map((b) => b.textContent)
+    expect(buttons).toEqual(['Handbook.docx — view details', 'Q3 Budget.pdf — view details'])
+  })
+
+  it('offers a Manager the real upload form, and still no simulated operations', async () => {
+    respondWith({ status: 200, body: [approved] })
 
     renderSignedIn(<Documents />)
     await screen.findByText('Handbook.docx')
 
+    expect(screen.getByRole('heading', { name: 'Upload a document' })).toBeInTheDocument()
     expect(
-      screen.queryByText(/sensitivity|confidential|internal|recycle bin|restore|purge|delete|upload a|add a document/i)
+      screen.queryByText(/sensitivity|confidential|recycle bin|restore|purge|delete/i)
     ).not.toBeInTheDocument()
-    const buttons = screen.getAllByRole('button').map((b) => b.textContent)
-    expect(buttons).toEqual(['Handbook.docx — view details', 'Q3 Budget.pdf — view details'])
   })
 
   it('shows real details and never presents a Clerk id as a name', async () => {
@@ -155,6 +168,7 @@ describe('Documents screen', () => {
     })))
     const auth = (token: string): AuthValue => ({
       user: MANAGER, signIn: vi.fn(), signOut: vi.fn(), getToken: async () => token,
+      refreshUser: async () => {},
     })
 
     const { rerender } = render(
@@ -170,5 +184,213 @@ describe('Documents screen', () => {
 
     expect(screen.getByText('Current.pdf')).toBeInTheDocument()
     expect(screen.queryByText('Stale.pdf')).not.toBeInTheDocument()
+  })
+})
+
+describe('Documents screen uploads', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('refreshes the list from the backend after a successful upload', async () => {
+    const uploaded = backendDocument({ filename: 'Fresh.pdf' })
+    const fetchMock = respondWith(
+      { status: 200, body: [] },
+      { status: 201, body: uploaded },
+      { status: 200, body: [uploaded] }
+    )
+    renderSignedIn(<Documents />)
+    await screen.findByText('No documents are available to you yet.')
+
+    fireEvent.change(screen.getByLabelText('File'), {
+      target: { files: [new File(['%PDF-1.7'], 'Fresh.pdf', { type: 'application/pdf' })] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }))
+
+    expect(await screen.findByRole('button', { name: /Fresh\.pdf/ })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Uploaded “Fresh.pdf”: Pending approval.')
+    const calls = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
+      ([url, init]) => `${init.method} ${url}`
+    )
+    expect(calls).toEqual(['GET /api/documents', 'POST /api/documents', 'GET /api/documents'])
+  })
+})
+
+describe('Documents screen reviews', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => vi.unstubAllGlobals())
+
+  const decided = (status: string) =>
+    backendDocument({ status, reviewed_by: 'user_admin', reviewed_at: '2026-10-16T10:30:00Z' })
+
+  function calls(fetchMock: { mock: { calls: unknown[] } }) {
+    return (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
+      ([url, init]) => `${init.method} ${url}`
+    )
+  }
+
+  function answer(body: unknown) {
+    return {
+      status: 200,
+      ok: true,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      json: async () => body,
+    }
+  }
+
+  async function openReview() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Q3 Budget.pdf' }))
+    return within(screen.getByRole('dialog'))
+  }
+
+  it('offers review only to a Super Admin and only for pending documents', async () => {
+    respondWith({ status: 200, body: [pending, approved, rejected] })
+
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    expect(await screen.findAllByRole('button', { name: /^Review / })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: /Handbook.docx/ }))
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('button', { name: 'Approve' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('offers a Manager no review, even for their own pending upload', async () => {
+    respondWith({ status: 200, body: [pending] })
+
+    renderSignedIn(<Documents />)
+    fireEvent.click(await screen.findByRole('button', { name: /Q3 Budget.pdf/ }))
+
+    expect(screen.queryByRole('button', { name: /^Review / })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+  })
+
+  it('approves, confirms it and reloads the list from the backend', async () => {
+    const fetchMock = respondWith(
+      { status: 200, body: [pending] },
+      { status: 200, body: decided('approved') },
+      { status: 200, body: [decided('approved')] }
+    )
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    fireEvent.click((await openReview()).getByRole('button', { name: 'Approve' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Approved “Q3 Budget.pdf”.')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByText('Approved')).toBeInTheDocument()
+    expect(calls(fetchMock)).toEqual([
+      'GET /api/documents',
+      `POST /api/documents/${pending.id}/approve`,
+      'GET /api/documents',
+    ])
+  })
+
+  // rejection is final, so it takes a second, explicit click
+  it('rejects only after confirmation', async () => {
+    const fetchMock = respondWith(
+      { status: 200, body: [pending] },
+      { status: 200, body: decided('rejected') },
+      { status: 200, body: [decided('rejected')] }
+    )
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    const dialog = await openReview()
+    fireEvent.click(dialog.getByRole('button', { name: 'Reject' }))
+    expect(dialog.getByText('Reject “Q3 Budget.pdf”? This cannot be undone.')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Reject' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm rejection' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Rejected “Q3 Budget.pdf”.')
+    // the reload starts in an effect after the message renders
+    await vi.waitFor(() => {
+      expect(calls(fetchMock)).toEqual([
+        'GET /api/documents',
+        `POST /api/documents/${pending.id}/reject`,
+        'GET /api/documents',
+      ])
+    })
+  })
+
+  it('sends one decision only and cannot be closed while it is sent', async () => {
+    const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+      init.method === 'POST' ? new Promise(() => {}) : Promise.resolve(answer([pending]))
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    const dialog = await openReview()
+    const approve = dialog.getByRole('button', { name: 'Approve' })
+    fireEvent.click(approve)
+    fireEvent.click(approve)
+
+    await vi.waitFor(() => {
+      expect(dialog.getByRole('button', { name: 'Approving…' })).toBeDisabled()
+    })
+    expect(dialog.getByRole('button', { name: 'Reject' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Close' })).toBeDisabled()
+    expect(calls(fetchMock).filter((call) => call.startsWith('POST'))).toHaveLength(1)
+  })
+
+  // another Super Admin decided first: say so and show the current state
+  it.each([
+    [409, 'This document has already been reviewed. The list has been refreshed.'],
+    [404, 'This document no longer exists. The list has been refreshed.'],
+  ])('handles a stale document (%i) by reloading the list', async (status, message) => {
+    const fetchMock = respondWith(
+      { status: 200, body: [pending] },
+      { status, body: { detail: 'ignored' } },
+      { status: 200, body: [decided('rejected')] }
+    )
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    fireEvent.click((await openReview()).getByRole('button', { name: 'Approve' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByText('Rejected')).toBeInTheDocument()
+    expect(calls(fetchMock)).toHaveLength(3)
+  })
+
+  it('explains a refusal in the dialog without reloading', async () => {
+    const fetchMock = respondWith({ status: 200, body: [pending] }, { status: 403 })
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    const dialog = await openReview()
+    fireEvent.click(dialog.getByRole('button', { name: 'Approve' }))
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'Only a Super Admin can approve or reject documents.'
+    )
+    expect(dialog.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks to sign in again when the session has expired', async () => {
+    respondWith({ status: 200, body: [pending] }, { status: 401 })
+    const auth = renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    const dialog = await openReview()
+    fireEvent.click(dialog.getByRole('button', { name: 'Approve' }))
+    fireEvent.click(await dialog.findByRole('button', { name: 'Sign in again' }))
+
+    expect(auth.signOut).toHaveBeenCalled()
+  })
+
+  it('reports an unreachable server without claiming anything changed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'POST') throw new TypeError('Failed to fetch')
+      return answer([pending])
+    }))
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    const dialog = await openReview()
+    fireEvent.click(dialog.getByRole('button', { name: 'Approve' }))
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'Could not reach the server. Check the documents list before trying again.'
+    )
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })

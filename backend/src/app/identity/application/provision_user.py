@@ -26,11 +26,12 @@ class ProvisionResult:
 
 # saves new_user unless it already exists. Repeating the same request is a
 # no-op; existing users are never silently changed, because role and
-# department changes are separate, audited operations
+# department changes are separate, audited operations. Provisioning sets
+# no job title, so only role and department decide whether it is the same
 def _save_if_new(users: UserRepository, new_user: User) -> ProvisionResult:
     existing = users.get(new_user.id)
     if existing is not None:
-        if existing != new_user:
+        if (existing.role, existing.department) != (new_user.role, new_user.department):
             raise UserAlreadyProvisioned(new_user.id)
         return ProvisionResult(user=existing, created=False)
     users.save(new_user)

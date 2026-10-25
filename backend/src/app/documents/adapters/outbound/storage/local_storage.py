@@ -41,6 +41,13 @@ class LocalDocumentStorage:
             raise
         return key
 
+    # the stored bytes; FileNotFoundError when the file is gone
+    def get(self, storage_key: str) -> bytes:
+        return self._path_for(storage_key).read_bytes()
+
+    def exists(self, storage_key: str) -> bool:
+        return self._path_for(storage_key).exists()
+
     # removes a stored file; deleting a missing file is not an error, so
     # cleanup can safely be repeated
     def delete(self, storage_key: str) -> None:

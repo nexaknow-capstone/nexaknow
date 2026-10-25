@@ -27,6 +27,7 @@ def test_authenticated_manager_gets_employee_in_own_department(client, sign_in_a
         "id": "user_employee",
         "role": "employee",
         "department": "finance",
+        "job_title": None,
     }
 
 
@@ -84,7 +85,9 @@ def test_each_role_gets_their_own_profile(client, sign_in_as, user_id, role, dep
     response = client.get("/identity/me")
 
     assert response.status_code == 200
-    assert response.json() == {"id": user_id, "role": role, "department": department}
+    assert response.json() == {
+        "id": user_id, "role": role, "department": department, "job_title": None
+    }
     assert response.headers["Cache-Control"] == "no-store"
 
 
@@ -143,4 +146,6 @@ def test_me_returns_current_database_values(client, sign_in_as, migrated_engine)
 
     response = client.get("/identity/me")
 
-    assert response.json() == {"id": "user_employee", "role": "manager", "department": "hr"}
+    assert response.json() == {
+        "id": "user_employee", "role": "manager", "department": "hr", "job_title": None
+    }

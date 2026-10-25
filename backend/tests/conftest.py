@@ -24,6 +24,13 @@ from app.main import app
 from app.shared.infrastructure.config import load_environment
 from app.shared.infrastructure.database import create_database_engine
 
+# tests never reach paid or background services, whatever .env holds: set
+# before .env is loaded (variables already set win), so the OpenAI key is
+# empty and the background workers stay off; tests inject test doubles
+os.environ["OPENAI_API_KEY"] = ""
+os.environ["KNOWLEDGE_INDEXING_ENABLED"] = "false"
+os.environ["DOCUMENT_PURGE_WORKER_ENABLED"] = "false"
+
 # load the repository-root .env before reading test settings, so the tests
 # see the same configuration as the app regardless of import order
 load_environment()
@@ -89,6 +96,7 @@ def client(migrated_engine, monkeypatch):
 
     app.dependency_overrides.clear()
     with Session(migrated_engine) as session:
+        # chunks, index states and deletion requests cascade with documents
         session.execute(delete(DocumentAccessRuleRecord))
         session.execute(delete(DocumentRecord))
         session.execute(delete(AuditEventRecord))

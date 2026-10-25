@@ -27,6 +27,12 @@ type CurrentUserResponse = {
   id: string
   role: string
   department: string
+  job_title?: unknown
+}
+
+/** The business title, if the backend sent a usable one. Display only. */
+function toJobTitle(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null
 }
 
 const ROLES: readonly string[] = ['super_admin', 'manager', 'employee']
@@ -78,5 +84,6 @@ export async function fetchCurrentUser(
     email: identity.email ?? '',
     role: toRole(data.role),
     department: data.department,
+    jobTitle: toJobTitle(data.job_title),
   }
 }

@@ -12,6 +12,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.documents.adapters.outbound.persistence.models import (
+    DeletionRequestRecord,
     DocumentAccessRuleRecord,
     DocumentRecord,
 )
@@ -35,17 +36,104 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0003"]
+    assert script.get_heads() == ["0006"]
 
 
 @pytest.mark.parametrize(
-    "model", [UserRecord, AuditEventRecord, DocumentRecord, DocumentAccessRuleRecord]
+    "model", [AuditEventRecord, DocumentAccessRuleRecord, DeletionRequestRecord]
 )
 def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     sql = offline_sql(monkeypatch, "upgrade", "head")
     expected = CreateTable(model.__table__).compile(dialect=postgresql.dialect())
 
     assert " ".join(str(expected).split()) in sql
+
+
+# users is created in 0001 and gets job_title in 0004; together they must
+# give exactly the columns of UserRecord
+def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+
+    assert (
+        "CREATE TABLE users ( id VARCHAR NOT NULL, role VARCHAR NOT NULL, "
+        "department VARCHAR NOT NULL, PRIMARY KEY (id) )"
+    ) in sql
+    assert "ALTER TABLE users ADD COLUMN job_title VARCHAR(100)" in sql
+    assert [c.name for c in UserRecord.__table__.columns] == [
+        "id", "role", "department", "job_title"
+    ]
+    assert str(UserRecord.__table__.c.job_title.type) == "VARCHAR(100)"
+
+
+DELETION_COLUMNS = [
+    "deleted_at", "deleted_by", "deletion_source", "delete_reason", "purge_after",
+    "purge_state", "purge_requested_at", "purge_requested_by", "purge_reason",
+    "purge_started_at", "purge_attempts", "last_purge_attempt_at", "last_purge_error",
+]
+
+
+# documents is created in 0003 and gains its deletion columns in 0005;
+# together they must give exactly the columns of DocumentRecord
+def test_upgrade_builds_the_documents_table_as_its_model(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+
+    assert "CREATE TABLE documents (" in sql
+    for column in DELETION_COLUMNS:
+        assert f"ALTER TABLE documents ADD COLUMN {column} " in sql
+    assert [c.name for c in DocumentRecord.__table__.columns] == [
+        "id", "filename", "content_type", "size_bytes", "sha256", "storage_key",
+        "owning_department", "uploaded_by", "uploaded_at", "status", "reviewed_by",
+        "reviewed_at", *DELETION_COLUMNS,
+    ]
+
+
+def test_upgrade_to_0005_only_adds(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0004:0005")
+
+    assert "DROP" not in sql
+    assert "UPDATE documents" not in sql
+    assert "CREATE TABLE document_deletion_requests" in sql
+    assert "CREATE UNIQUE INDEX ux_deletion_requests_one_pending" in sql
+    assert "WHERE status = 'pending'" in sql
+
+
+def test_downgrade_of_0005_removes_only_the_deletion_lifecycle(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0005:0004")
+
+    assert "DROP TABLE document_deletion_requests" in sql
+    for column in DELETION_COLUMNS:
+        assert f"ALTER TABLE documents DROP COLUMN {column}" in sql
+    assert "DROP TABLE documents" not in sql
+
+
+def test_upgrade_to_0006_adds_pgvector_chunks_and_index_states(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0005:0006")
+
+    assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
+    assert "embedding vector(1536) NOT NULL" in sql
+    assert "GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED" in sql
+    assert "USING hnsw (embedding vector_cosine_ops)" in sql
+    assert "USING gin (content_tsv)" in sql
+    assert "CREATE TABLE document_index_states" in sql
+    assert sql.count("ON DELETE CASCADE") >= 2
+    assert "DROP" not in sql
+
+
+def test_downgrade_of_0006_drops_only_the_knowledge_tables(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0006:0005")
+
+    assert "DROP TABLE document_chunks" in sql
+    assert "DROP TABLE document_index_states" in sql
+    assert "DROP TABLE documents" not in sql
+    assert "DROP EXTENSION" not in sql
+
+
+def test_upgrade_to_0004_only_adds_the_job_title_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0003:0004")
+
+    assert "ALTER TABLE users ADD COLUMN job_title VARCHAR(100)" in sql
+    assert "DROP" not in sql
+    assert "UPDATE users" not in sql
 
 
 def test_downgrade_drops_users_table(monkeypatch):
@@ -59,6 +147,13 @@ def test_downgrade_of_0002_drops_only_audit_events(monkeypatch):
 
     assert "DROP TABLE audit_events" in sql
     assert "DROP TABLE users" not in sql
+
+
+def test_downgrade_of_0004_drops_only_the_job_title_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0004:0003")
+
+    assert "ALTER TABLE users DROP COLUMN job_title" in sql
+    assert "DROP TABLE" not in sql
 
 
 def test_downgrade_of_0003_drops_only_the_documents_tables(monkeypatch):
@@ -82,8 +177,12 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
 
     command.upgrade(alembic_config(), "head")
     columns = {c["name"]: c for c in inspect(engine).get_columns("users")}
-    assert set(columns) == {"id", "role", "department"}
-    assert all(not column["nullable"] for column in columns.values())
+    assert set(columns) == {"id", "role", "department", "job_title"}
+    # only the job title is optional; role and department stay required
+    assert {name: c["nullable"] for name, c in columns.items()} == {
+        "id": False, "role": False, "department": False, "job_title": True
+    }
+    assert columns["job_title"]["type"].length == 100
 
     audit = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("audit_events")}
     assert audit == {
@@ -96,20 +195,33 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
     }
 
     documents = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("documents")}
-    optional = {"reviewed_by", "reviewed_at"}
+    # every deletion column is optional except the attempt counter
+    optional = {"reviewed_by", "reviewed_at", *DELETION_COLUMNS} - {"purge_attempts"}
     assert documents == {
         name: name in optional
         for name in (
             "id", "filename", "content_type", "size_bytes", "sha256", "storage_key",
             "owning_department", "uploaded_by", "uploaded_at", "status",
-            "reviewed_by", "reviewed_at",
+            "reviewed_by", "reviewed_at", *DELETION_COLUMNS,
         )
+    }
+    requests = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("document_deletion_requests")}
+    assert requests == {
+        "id": False, "document_id": False, "requested_by": False, "requested_at": False,
+        "reason": False, "status": False, "resolution": True, "decided_by": True,
+        "decided_at": True,
     }
     rules = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("document_access_rules")}
     assert rules == dict.fromkeys(
         ("document_id", "position", "effect", "subject_type", "subject_value"), False
     )
 
+    chunks = {c["name"] for c in inspect(engine).get_columns("document_chunks")}
+    assert chunks == {"id", "document_id", "position", "content", "location", "embedding", "content_tsv"}
+
     command.downgrade(alembic_config(), "base")
-    for table in ("users", "audit_events", "documents", "document_access_rules"):
+    for table in (
+        "users", "audit_events", "documents", "document_access_rules",
+        "document_deletion_requests", "document_chunks", "document_index_states",
+    ):
         assert not inspect(engine).has_table(table)

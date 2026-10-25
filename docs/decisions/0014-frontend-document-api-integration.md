@@ -1,6 +1,7 @@
 # 0014. Frontend document API integration
 
-- **Status:** Accepted
+- **Status:** Accepted; "error bodies are never read" superseded for
+  uploads by 0016
 - **Date:** 2026-10-19
 
 ## Context

@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, StringConstraints, TypeAdapter
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
@@ -18,9 +18,15 @@ from app.documents.application.file_validation import (
 )
 from app.documents.application.list_documents import list_documents
 from app.documents.application.ports import (
+    DeletionRequestRepository,
     DocumentRepository,
     ScanVerdict,
     UserDirectory,
+)
+from app.documents.application.review_document import (
+    DocumentNotFound,
+    approve_document,
+    reject_document,
 )
 from app.documents.application.upload_document import (
     RulesOutOfScope,
@@ -37,11 +43,17 @@ from app.documents.domain.access_policy import (
     RuleEffect,
     SubjectType,
 )
-from app.documents.domain.documents import Document, UploadNotAllowed
+from app.documents.domain.documents import (
+    Document,
+    InvalidDocumentTransition,
+    ReviewNotAllowed,
+    UploadNotAllowed,
+)
 from app.documents.infrastructure.config import DocumentConfigurationError
 from app.documents.infrastructure.dependencies import (
     UploadServices,
     build_upload_services,
+    get_deletion_request_repository,
     get_document_repository,
     get_user_directory,
 )
@@ -65,6 +77,15 @@ TrimmedText = Annotated[
 ]
 
 
+# a pending Manager deletion request on a listed document, shown only to
+# Super Admins and to the Manager who asked (docs/decisions/0020). The
+# reason is not part of the listing
+class PendingRequestResponse(BaseModel):
+    id: UUID
+    requested_at: datetime
+    mine: bool
+
+
 # listing fields only: storage_key and sha256 are internal storage details,
 # and access rules stay out because a rule can name a specific user
 class DocumentResponse(BaseModel):
@@ -78,6 +99,7 @@ class DocumentResponse(BaseModel):
     status: str
     reviewed_by: str | None
     reviewed_at: datetime | None
+    deletion_request: PendingRequestResponse | None = None
 
 
 def to_response(document: Document) -> DocumentResponse:
@@ -254,9 +276,21 @@ def get_documents(
     response: Response,
     principal: Annotated[Principal, Depends(get_principal)],
     documents: Annotated[DocumentRepository, Depends(get_document_repository)],
+    requests: Annotated[DeletionRequestRepository, Depends(get_deletion_request_repository)],
 ) -> list[DocumentResponse]:
     response.headers.update(NO_STORE)
-    return [to_response(document) for document in list_documents(documents, principal)]
+    listed = [to_response(document) for document in list_documents(documents, principal)]
+    if principal.role is ActorRole.EMPLOYEE:
+        return listed
+    pending = {r.document_id: r for r in requests.list_pending()}
+    for row in listed:
+        request = pending.get(row.id)
+        mine = request is not None and request.requested_by == principal.user_id
+        if request and (principal.role is ActorRole.SUPER_ADMIN or mine):
+            row.deletion_request = PendingRequestResponse(
+                id=request.id, requested_at=request.requested_at, mine=mine
+            )
+    return listed
 
 
 # upload (docs/decisions/0013). The uploader comes only from the verified
@@ -355,3 +389,91 @@ def post_document(
 
     response.headers.update(NO_STORE)
     return to_response(document)
+
+
+# optional replacement rules on approval (specification decision 34,
+# docs/decisions/0017): omitted or null keeps the uploader's proposed rules;
+# [] replaces them with none, which with deny by default hides the document
+# from everyone but Super Admins
+class ApproveRequest(BaseModel):
+    access_rules: list[AccessRuleInput] | None = Field(
+        default=None, max_length=MAX_ACCESS_RULES
+    )
+
+
+REVIEW_RESPONSES: dict[int | str, dict] = {
+    status: {"model": ErrorResponse, "description": description}
+    for status, description in {
+        403: "Not provisioned, or not a Super Admin",
+        404: "No document with this id",
+        409: "The document is no longer pending approval",
+    }.items()
+}
+
+
+# shared by approve and reject: one transaction, so the new status and its
+# audit event commit together; a denial commits only its audit event.
+# Authorization runs before the lookup, so a refused caller cannot learn
+# whether a document id exists
+def _review(session: Session, decide: Callable[[], Document]) -> DocumentResponse:
+    try:
+        document = decide()
+    except ReviewNotAllowed:
+        session.commit()
+        raise forbidden("Review not allowed") from None
+    except DocumentNotFound:
+        raise HTTPException(
+            status_code=404, detail="Document not found", headers=NO_STORE
+        ) from None
+    except InvalidDocumentTransition:
+        # already approved or rejected, for example by another Super Admin
+        raise HTTPException(
+            status_code=409, detail="Document is not pending approval", headers=NO_STORE
+        ) from None
+    session.commit()
+    return to_response(document)
+
+
+@router.post(
+    "/{document_id}/approve", response_model=DocumentResponse, responses=REVIEW_RESPONSES
+)
+def post_approve(
+    document_id: UUID,
+    response: Response,
+    principal: Annotated[Principal, Depends(get_principal)],
+    documents: Annotated[DocumentRepository, Depends(get_document_repository)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+    session: Annotated[Session, Depends(get_session)],
+    body: ApproveRequest | None = None,
+) -> DocumentResponse:
+    rules = None
+    if body is not None and body.access_rules is not None:
+        try:
+            # AccessRule itself rejects unknown roles in role rules
+            rules = tuple(
+                AccessRule(rule.effect, rule.subject_type, rule.subject_value)
+                for rule in body.access_rules
+            )
+        except ValueError:
+            raise invalid("Invalid access rules") from None
+    result = _review(
+        session, lambda: approve_document(documents, audit, principal, document_id, rules)
+    )
+    response.headers.update(NO_STORE)
+    return result
+
+
+@router.post(
+    "/{document_id}/reject", response_model=DocumentResponse, responses=REVIEW_RESPONSES
+)
+def post_reject(
+    document_id: UUID,
+    response: Response,
+    principal: Annotated[Principal, Depends(get_principal)],
+    documents: Annotated[DocumentRepository, Depends(get_document_repository)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+    session: Annotated[Session, Depends(get_session)],
+) -> DocumentResponse:
+    result = _review(session, lambda: reject_document(documents, audit, principal, document_id))
+    response.headers.update(NO_STORE)
+    return result

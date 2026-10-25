@@ -38,3 +38,9 @@ def record_denial(
     audit_log: AuditLog, actor_id: str, action: str, target_id: str | None = None
 ) -> AuditEvent:
     return record_event(audit_log, actor_id, action, AuditOutcome.DENIED, target_id)
+
+
+def record_failure(
+    audit_log: AuditLog, actor_id: str, action: str, target_id: str | None = None
+) -> AuditEvent:
+    return record_event(audit_log, actor_id, action, AuditOutcome.FAILED, target_id)

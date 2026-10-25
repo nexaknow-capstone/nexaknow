@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FileText, MessageSquare, Users, ScrollText } from 'lucide-react'
+import { FileText, MessageSquare, Upload, Users, ScrollText } from 'lucide-react'
 import { listDocuments, type DocumentSummary } from '../api/documents'
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
@@ -164,6 +164,13 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
             Icon={FileText}
             onClick={() => onNavigate('documents')}
           />
+          {!isEmployee && (
+            <Action
+              label="Upload a document"
+              Icon={Upload}
+              onClick={() => onNavigate('documents')}
+            />
+          )}
           {isAdmin && (
             <Action
               label="Manage users"
