@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.ai.adapters.inbound.api import router as ai_router
 from app.audit.adapters.inbound.api import router as audit_router
 from app.documents.adapters.inbound.api import router as documents_router
 from app.documents.adapters.inbound.lifecycle_api import router as document_lifecycle_router
@@ -48,6 +49,7 @@ app.include_router(identity_router)
 app.include_router(documents_router)
 app.include_router(document_lifecycle_router)
 app.include_router(knowledge_router)
+app.include_router(ai_router)
 app.include_router(audit_router)
 
 

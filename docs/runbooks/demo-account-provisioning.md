@@ -112,3 +112,18 @@ To replace the proposed rules on approval, call
 5. After restoring any database backup, run
    `python -m app.documents.infrastructure.reapply_purge_ledger --ledger-dir <folder>`
    (dry run), then with `--apply`, before starting the backend.
+
+## 8. Try the Copilot (synthetic documents only)
+
+1. In your untracked `.env`, set `OPENAI_API_KEY` (never commit it),
+   `OPENAI_CHAT_MODEL` (the model you chose) and
+   `KNOWLEDGE_INDEXING_ENABLED=true`; restart the backend. Migration 0006
+   must be applied first (backup and approval as in
+   `local-database-migration.md`).
+2. Upload and approve a synthetic document; within a minute its index state
+   becomes `indexed` (`GET /knowledge/status`).
+3. As an Employee of that department, ask a question in **Copilot**: the
+   answer cites the document. Ask about something the documents do not say:
+   the Copilot refuses instead of guessing. An Employee of another
+   department gets no answer from it.
+4. Every question appears in the **Audit log** as `ai.ask`, without its text.
