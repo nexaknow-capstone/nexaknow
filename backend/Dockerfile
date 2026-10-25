@@ -13,7 +13,8 @@ COPY alembic.ini .
 # at runtime, and they carry their own (vendored) vulnerable packages.
 RUN pip install --no-cache-dir . \
     && pip uninstall -y pip setuptools wheel \
-    && useradd --create-home --uid 10001 appuser
+    && useradd --create-home --uid 10001 appuser \
+    && install -d -o appuser -g appuser -m 700 /var/nexaknow/documents
 
 USER appuser
 
