@@ -22,7 +22,13 @@ from app.identity.application.provision_user import (
     provision_user,
 )
 from app.identity.application.set_job_title import set_job_title
-from app.identity.domain.users import InvalidJobTitle, Role, User
+from app.identity.domain.users import (
+    CLERK_USER_ID_PATTERN,
+    MAX_USER_ID_LENGTH,
+    InvalidJobTitle,
+    Role,
+    User,
+)
 from app.identity.infrastructure.dependencies import get_user_repository
 from app.shared.infrastructure.request_session import get_session
 
@@ -48,7 +54,8 @@ class JobTitleRequest(BaseModel):
 # the actor is not part of the body: it always comes from the verified
 # Clerk session
 class ProvisionUserRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=255)
+    # the domain's Clerk id rule (identity/domain/users.py), never trimmed
+    user_id: str = Field(max_length=MAX_USER_ID_LENGTH, pattern=CLERK_USER_ID_PATTERN)
     role: Role
     department: str = Field(min_length=1, max_length=255)
 

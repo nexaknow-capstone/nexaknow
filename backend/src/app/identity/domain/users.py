@@ -5,6 +5,14 @@ from enum import Enum
 MAX_JOB_TITLE_LENGTH = 100
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
+# a Clerk user id such as user_2abc…, matched exactly and never trimmed:
+# users.id must equal the verified session's user id, so " user_…" or a
+# placeholder would be stored under an id no one can sign in with. The API
+# uses the same pattern string
+CLERK_USER_ID_PATTERN = r"^user_[A-Za-z0-9]+$"
+MAX_USER_ID_LENGTH = 255
+_CLERK_USER_ID = re.compile(r"user_[A-Za-z0-9]+")
+
 
 class Role(Enum):
     SUPER_ADMIN = "super_admin"
@@ -14,6 +22,19 @@ class Role(Enum):
 
 class InvalidJobTitle(ValueError):
     pass
+
+
+class InvalidUserId(ValueError):
+    pass
+
+
+# checked where ids enter the system (provisioning, id correction); User
+# itself does not enforce it, so rows stored before this rule can still be
+# loaded and corrected
+def check_clerk_user_id(user_id: str) -> str:
+    if len(user_id) > MAX_USER_ID_LENGTH or not _CLERK_USER_ID.fullmatch(user_id):
+        raise InvalidUserId("Not a Clerk user id")
+    return user_id
 
 
 # a business title such as "CEO" (docs/decisions/0015): descriptive profile
