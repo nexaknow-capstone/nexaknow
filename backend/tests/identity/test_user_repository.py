@@ -79,3 +79,26 @@ def test_change_id_updates_the_existing_row(session):
 def test_change_id_of_an_unknown_user_is_refused(session):
     with pytest.raises(UserNotFound):
         SqlAlchemyUserRepository(session).change_id("user_unknown", "user_2New")
+
+
+def test_list_all_returns_every_user_in_a_stable_order(session):
+    repository = SqlAlchemyUserRepository(session)
+    for user in (
+        User(id="user_b", role=Role.EMPLOYEE, department="hr"),
+        User(id="user_a", role=Role.SUPER_ADMIN, department="it"),
+        User(id="user_c", role=Role.EMPLOYEE, department="finance"),
+    ):
+        repository.save(user)
+    session.flush()
+
+    assert [u.id for u in repository.list_all()] == ["user_c", "user_b", "user_a"]
+
+
+def test_count_super_admins_for_update_counts_only_super_admins(session):
+    repository = SqlAlchemyUserRepository(session)
+    repository.save(User(id="user_a", role=Role.SUPER_ADMIN, department="it"))
+    repository.save(User(id="user_b", role=Role.SUPER_ADMIN, department="it"))
+    repository.save(User(id="user_c", role=Role.MANAGER, department="it"))
+    session.flush()
+
+    assert repository.count_super_admins_for_update() == 2

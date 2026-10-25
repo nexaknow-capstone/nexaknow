@@ -1,80 +1,330 @@
-import { useState } from 'react'
-import { RoleBadge } from '../components/RoleBadge'
+import { useEffect, useState } from 'react'
+import { ApiError } from '../api/http'
+import { getMyProfile } from '../api/profile'
+import {
+  listUsers,
+  provisionUser,
+  setUserAccess,
+  setUserJobTitle,
+  type ManagedUser,
+} from '../api/users'
+import type { Role } from '../auth/context'
+import { ROLE_LABELS } from '../auth/roleLabels'
 import { useAuth } from '../auth/useAuth'
-import type { Role, User } from '../auth/context'
-const INITIAL_USERS: User[] = [
-  { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'super_admin', department: 'IT', jobTitle: null },
-  { name: 'Priya Nair', email: 'manager@nexaknow.demo', role: 'manager', department: 'Finance', jobTitle: null },
-  { name: 'Sam Okafor', email: 'employee@nexaknow.demo', role: 'employee', department: 'Operations', jobTitle: null },
-]
+import { Button } from '../components/Button'
+import { RoleBadge } from '../components/RoleBadge'
 
+const ROLES: Role[] = ['employee', 'manager', 'super_admin']
+const FIELD = 'min-h-11 w-full rounded border border-line bg-white px-2 text-sm text-ink'
+const CLERK_USER_ID = /^user_[A-Za-z0-9]+$/
+
+// the backend's fixed messages, translated; anything else gets generic text
+const DETAILS: Record<string, string> = {
+  'You cannot change your own role or department': 'You cannot change your own role or department.',
+  'The last Super Admin cannot be demoted': 'The last Super Admin cannot be demoted.',
+  'Department cannot be blank': 'Enter a department.',
+  'Department is too long': 'The department name is too long.',
+  'Department contains invalid characters': 'Remove line breaks and control characters from the department.',
+  'Job title cannot be blank': 'Enter a job title, or leave it empty to remove it.',
+  'Job title is too long': 'Use at most 100 characters for the job title.',
+  'Job title contains invalid characters': 'Remove line breaks and control characters from the job title.',
+  'User already provisioned with different details':
+    'This person already has an account with a different role or department. Change it in the list instead.',
+}
+
+type Problem = { message: string; signIn: boolean }
+
+function describe(error: unknown, fallback: string): Problem {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return { message: 'Your session has expired. Sign in again.', signIn: true }
+    }
+    if (error.status === 403) return { message: 'Only a Super Admin can manage users.', signIn: false }
+    if (error.status === 404) return { message: 'This user no longer exists. Reload the list.', signIn: false }
+    if (error.detail && DETAILS[error.detail]) return { message: DETAILS[error.detail], signIn: false }
+    if (error.kind === 'network') return { message: 'Could not reach the server.', signIn: false }
+  }
+  return { message: fallback, signIn: false }
+}
+
+type Load =
+  | { kind: 'loading' }
+  | { kind: 'ready'; users: ManagedUser[]; selfId: string }
+  | { kind: 'error'; problem: Problem }
+
+/**
+ * User administration (docs/decisions/0021): the real list from PostgreSQL,
+ * with names from Clerk. Super Admins change other users' role, department
+ * and title, and give new Clerk users access. The backend authorizes and
+ * audits every change; this screen shows success only after it answers.
+ */
 export function Admin() {
-  const { user: currentUser } = useAuth()
-  const [users, setUsers] = useState(INITIAL_USERS)
-  const [message, setMessage] = useState<string | null>(null)
+  const { getToken, signOut, refreshUser } = useAuth()
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
 
-  function changeRole(email: string, role: Role) {
-    setUsers((list) =>
-      list.map((u) => (u.email === email ? { ...u, role } : u))
-    )
-    const changed = users.find((u) => u.email === email)
-    setMessage(`${changed?.name} is now ${role}.`)
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([listUsers(getToken), getMyProfile(getToken)])
+      .then(([users, me]) => {
+        if (!cancelled) setLoad({ kind: 'ready', users, selfId: me.id })
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setLoad({ kind: 'error', problem: describe(error, 'Could not load users. Please try again.') })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [getToken, attempt])
+
+  const reload = () => setAttempt((n) => n + 1)
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h2 className="text-xl font-semibold">User management</h2>
+        <p className="mt-1 text-sm text-muted">
+          Changes are saved and recorded in the audit log. Roles and departments decide what each
+          person can access; job titles are shown to others and grant nothing.
+        </p>
+      </div>
+
+      {load.kind === 'loading' && <p className="text-sm text-muted">Loading users…</p>}
+
+      {load.kind === 'error' && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="text-sm text-deny">{load.problem.message}</p>
+          {load.problem.signIn ? (
+            <Button variant="secondary" onClick={signOut}>Sign in again</Button>
+          ) : (
+            <Button variant="secondary" onClick={() => { setLoad({ kind: 'loading' }); reload() }}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+
+      {load.kind === 'ready' && (
+        <>
+          {load.users.length === 0 ? (
+            <p className="text-sm text-muted">No users have been given access yet.</p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {load.users.map((user) => (
+                <UserRow
+                  key={user.id}
+                  user={user}
+                  isSelf={user.id === load.selfId}
+                  onSaved={async (saved) => {
+                    // the backend's answer replaces the row; name and email stay
+                    setLoad((current) =>
+                      current.kind === 'ready'
+                        ? {
+                            ...current,
+                            users: current.users.map((u) =>
+                              u.id === saved.id ? { ...saved, name: u.name, email: u.email } : u
+                            ),
+                          }
+                        : current
+                    )
+                    if (user.id === load.selfId) await refreshUser().catch(() => {})
+                  }}
+                  onSignIn={signOut}
+                />
+              ))}
+            </ul>
+          )}
+          <ProvisionForm onProvisioned={reload} onSignIn={signOut} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function UserRow({
+  user,
+  isSelf,
+  onSaved,
+  onSignIn,
+}: {
+  user: ManagedUser
+  isSelf: boolean
+  onSaved: (saved: ManagedUser) => Promise<void>
+  onSignIn: () => void
+}) {
+  const { getToken } = useAuth()
+  const [role, setRole] = useState<Role>(user.role)
+  const [department, setDepartment] = useState(user.department)
+  const [title, setTitle] = useState(user.jobTitle ?? '')
+  const [state, setState] = useState<
+    { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'failed'; problem: Problem }
+  >({ kind: 'idle' })
+
+  const normalizedDepartment = department.trim().toLowerCase()
+  const normalizedTitle = title.trim() === '' ? null : title.trim()
+  const accessChanged = role !== user.role || normalizedDepartment !== user.department
+  const titleChanged = normalizedTitle !== user.jobTitle
+  const saving = state.kind === 'saving'
+  const label = user.name ?? 'Name unknown'
+
+  async function save() {
+    if (saving || (!accessChanged && !titleChanged)) return
+    setState({ kind: 'saving' })
+    let saved: ManagedUser = user
+    try {
+      if (accessChanged) saved = await setUserAccess(getToken, user.id, role, normalizedDepartment)
+      if (titleChanged) saved = await setUserJobTitle(getToken, user.id, normalizedTitle)
+    } catch (error: unknown) {
+      // a role change may have been saved before the title failed
+      if (saved !== user) await onSaved(saved)
+      setState({ kind: 'failed', problem: describe(error, 'The change could not be saved.') })
+      return
+    }
+    setRole(saved.role)
+    setDepartment(saved.department)
+    setTitle(saved.jobTitle ?? '')
+    setState({ kind: 'saved' })
+    await onSaved(saved)
   }
 
   return (
-    <div>
-      <h2 className="text-xl font-semibold">User management</h2>
-      <p className="mt-1 text-sm text-muted">
-        Preview only: these are sample users, and role changes here are not saved.
-      </p>
-
-      <table className="mt-4 w-full max-w-3xl border-collapse text-left text-sm">
-        <thead>
-          <tr className="border-b border-line">
-            <th scope="col" className="py-2 pr-4 font-semibold">Name</th>
-            <th scope="col" className="py-2 pr-4 font-semibold">Department</th>
-            <th scope="col" className="py-2 pr-4 font-semibold">Role</th>
-            <th scope="col" className="py-2 font-semibold">Change role</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => {
-            const isSelf = u.email === currentUser?.email
-            return (
-              <tr key={u.email} className="border-b border-line">
-                <td className="py-2 pr-4">{u.name}</td>
-                <td className="py-2 pr-4 text-muted">{u.department}</td>
-                <td className="py-2 pr-4"><RoleBadge role={u.role} /></td>
-                <td className="py-2">
-                  <label htmlFor={`role-${u.email}`} className="sr-only">
-                    Change role for {u.name}
-                  </label>
-                  <select
-                    id={`role-${u.email}`}
-                    value={u.role}
-                    disabled={isSelf}
-                    onChange={(e) => changeRole(u.email, e.target.value as Role)}
-                    className="rounded border border-line px-2 py-1 min-h-11 disabled:text-faint"
-                  >
-                    <option value="employee">Employee</option>
-                    <option value="manager">Manager</option>
-                    <option value="super_admin">Super Admin</option>
-                  </select>
-                  {isSelf && (
-                    <p className="mt-1 text-xs text-faint">
-                      You cannot change your own role.
-                    </p>
-                  )}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-
-      <div role="status" aria-live="polite" className="mt-4 text-sm text-ok">
-        {message}
+    <li className="rounded-md border border-line bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold text-ink">
+            {label}
+            {isSelf && <span className="ml-2 text-xs font-normal text-muted">(you)</span>}
+          </p>
+          <p className="text-xs text-muted">{user.email ?? 'Email unknown'}</p>
+          <p className="break-all font-mono text-xs text-faint">{user.id}</p>
+        </div>
+        <RoleBadge role={user.role} />
       </div>
-    </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          Role
+          <select
+            aria-label={`Role for ${label}`}
+            value={role}
+            disabled={isSelf || saving}
+            onChange={(e) => setRole(e.target.value as Role)}
+            className={FIELD}
+          >
+            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          Department
+          <input
+            aria-label={`Department for ${label}`}
+            value={department}
+            disabled={isSelf || saving}
+            maxLength={255}
+            onChange={(e) => setDepartment(e.target.value)}
+            className={FIELD}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          Job title
+          <input
+            aria-label={`Job title for ${label}`}
+            value={title}
+            disabled={saving}
+            maxLength={100}
+            onChange={(e) => setTitle(e.target.value)}
+            className={FIELD}
+          />
+        </label>
+      </div>
+      {isSelf && (
+        <p className="mt-2 text-xs text-muted">You cannot change your own role or department.</p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button variant="secondary" onClick={save} disabled={saving || (!accessChanged && !titleChanged)}>
+          {saving ? 'Saving…' : 'Save changes'}
+        </Button>
+        {state.kind === 'saved' && <p role="status" className="text-sm text-ok">Saved.</p>}
+        {state.kind === 'failed' && (
+          <div role="alert" className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-deny">{state.problem.message}</p>
+            {state.problem.signIn && <Button variant="secondary" onClick={onSignIn}>Sign in again</Button>}
+          </div>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function ProvisionForm({ onProvisioned, onSignIn }: { onProvisioned: () => void; onSignIn: () => void }) {
+  const { getToken } = useAuth()
+  const [userId, setUserId] = useState('')
+  const [role, setRole] = useState<Role>('employee')
+  const [department, setDepartment] = useState('')
+  const [state, setState] = useState<
+    { kind: 'idle' } | { kind: 'saving' } | { kind: 'done'; id: string } | { kind: 'failed'; problem: Problem }
+  >({ kind: 'idle' })
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (state.kind === 'saving') return
+    // checked exactly, never trimmed: the id must equal the Clerk session's
+    if (!CLERK_USER_ID.test(userId)) {
+      setState({ kind: 'failed', problem: { message: 'Enter the exact Clerk user id, for example user_2abc…, with no spaces.', signIn: false } })
+      return
+    }
+    const normalizedDepartment = department.trim().toLowerCase()
+    if (!normalizedDepartment) {
+      setState({ kind: 'failed', problem: { message: 'Enter a department.', signIn: false } })
+      return
+    }
+    setState({ kind: 'saving' })
+    try {
+      const created = await provisionUser(getToken, { userId, role, department: normalizedDepartment })
+      setState({ kind: 'done', id: created.id })
+      setUserId('')
+      setDepartment('')
+      onProvisioned()
+    } catch (error: unknown) {
+      setState({ kind: 'failed', problem: describe(error, 'The user could not be added.') })
+    }
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="rounded-md border border-line bg-white p-4">
+      <h3 className="font-semibold">Give a Clerk user access</h3>
+      <p className="mt-1 text-xs text-muted">
+        The person must already have a Clerk account. Copy their User ID from the Clerk Dashboard.
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          Clerk user id
+          <input value={userId} onChange={(e) => setUserId(e.target.value)} className={FIELD} autoComplete="off" />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          New user role
+          <select value={role} onChange={(e) => setRole(e.target.value as Role)} className={FIELD}>
+            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          New user department
+          <input value={department} onChange={(e) => setDepartment(e.target.value)} className={FIELD} maxLength={255} />
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={state.kind === 'saving'}>
+          {state.kind === 'saving' ? 'Adding…' : 'Add user'}
+        </Button>
+        {state.kind === 'done' && <p role="status" className="text-sm text-ok">Access given to {state.id}.</p>}
+        {state.kind === 'failed' && (
+          <div role="alert" className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-deny">{state.problem.message}</p>
+            {state.problem.signIn && <Button variant="secondary" onClick={onSignIn}>Sign in again</Button>}
+          </div>
+        )}
+      </div>
+    </form>
   )
 }

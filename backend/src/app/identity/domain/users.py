@@ -28,6 +28,26 @@ class InvalidUserId(ValueError):
     pass
 
 
+class InvalidDepartment(ValueError):
+    pass
+
+
+MAX_DEPARTMENT_LENGTH = 255
+
+
+# department ids are lowercase and trimmed (docs/decisions/0016), so
+# "Finance " and "finance" are the same department in every access rule
+def normalize_department(raw: str) -> str:
+    department = raw.strip().lower()
+    if not department:
+        raise InvalidDepartment("Department cannot be blank")
+    if len(department) > MAX_DEPARTMENT_LENGTH:
+        raise InvalidDepartment("Department is too long")
+    if CONTROL_CHARACTERS.search(department):
+        raise InvalidDepartment("Department contains invalid characters")
+    return department
+
+
 # checked where ids enter the system (provisioning, id correction); User
 # itself does not enforce it, so rows stored before this rule can still be
 # loaded and corrected

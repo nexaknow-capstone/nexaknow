@@ -93,6 +93,18 @@ export function apiPutJson(
   return send(path, getToken, { method: 'PUT', body: JSON.stringify(body) }, true)
 }
 
+/**
+ * POST a JSON body as the signed-in user and return the JSON answer, keeping
+ * the backend's `detail` text on failure for the caller to translate.
+ */
+export function apiPostJson(
+  path: string,
+  body: unknown,
+  getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'POST', body: JSON.stringify(body) }, true)
+}
+
 async function send(
   path: string,
   getToken: () => Promise<string | null>,

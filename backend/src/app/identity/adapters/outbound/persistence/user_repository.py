@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.identity.adapters.outbound.persistence.mappers import (
@@ -6,7 +7,7 @@ from app.identity.adapters.outbound.persistence.mappers import (
 )
 from app.identity.adapters.outbound.persistence.models import UserRecord
 from app.identity.application.load_user_for_management import UserNotFound
-from app.identity.domain.users import User
+from app.identity.domain.users import Role, User
 
 
 # implements the UserRepository port with SQLAlchemy; it never commits,
@@ -32,3 +33,16 @@ class SqlAlchemyUserRepository:
             raise UserNotFound(old_id)
         record.id = new_id
         self._session.flush()
+
+    def list_all(self) -> list[User]:
+        query = select(UserRecord).order_by(UserRecord.role, UserRecord.department, UserRecord.id)
+        return [record_to_user(record) for record in self._session.scalars(query)]
+
+    # FOR UPDATE on the matching rows, then the count of what was locked
+    def count_super_admins_for_update(self) -> int:
+        query = (
+            select(UserRecord.id)
+            .where(UserRecord.role == Role.SUPER_ADMIN.value)
+            .with_for_update()
+        )
+        return len(self._session.scalars(query).all())
