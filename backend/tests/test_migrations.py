@@ -36,7 +36,7 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0005"]
+    assert script.get_heads() == ["0006"]
 
 
 @pytest.mark.parametrize(
@@ -104,6 +104,28 @@ def test_downgrade_of_0005_removes_only_the_deletion_lifecycle(monkeypatch):
     for column in DELETION_COLUMNS:
         assert f"ALTER TABLE documents DROP COLUMN {column}" in sql
     assert "DROP TABLE documents" not in sql
+
+
+def test_upgrade_to_0006_adds_pgvector_chunks_and_index_states(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0005:0006")
+
+    assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
+    assert "embedding vector(1536) NOT NULL" in sql
+    assert "GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED" in sql
+    assert "USING hnsw (embedding vector_cosine_ops)" in sql
+    assert "USING gin (content_tsv)" in sql
+    assert "CREATE TABLE document_index_states" in sql
+    assert sql.count("ON DELETE CASCADE") >= 2
+    assert "DROP" not in sql
+
+
+def test_downgrade_of_0006_drops_only_the_knowledge_tables(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0006:0005")
+
+    assert "DROP TABLE document_chunks" in sql
+    assert "DROP TABLE document_index_states" in sql
+    assert "DROP TABLE documents" not in sql
+    assert "DROP EXTENSION" not in sql
 
 
 def test_upgrade_to_0004_only_adds_the_job_title_column(monkeypatch):
@@ -194,8 +216,12 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
         ("document_id", "position", "effect", "subject_type", "subject_value"), False
     )
 
+    chunks = {c["name"] for c in inspect(engine).get_columns("document_chunks")}
+    assert chunks == {"id", "document_id", "position", "content", "location", "embedding", "content_tsv"}
+
     command.downgrade(alembic_config(), "base")
     for table in (
-        "users", "audit_events", "documents", "document_access_rules", "document_deletion_requests"
+        "users", "audit_events", "documents", "document_access_rules",
+        "document_deletion_requests", "document_chunks", "document_index_states",
     ):
         assert not inspect(engine).has_table(table)

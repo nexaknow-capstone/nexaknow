@@ -9,6 +9,7 @@ from app.shared.infrastructure.database import Base
 import app.audit.adapters.outbound.persistence.models  # noqa: F401
 import app.documents.adapters.outbound.persistence.models  # noqa: F401
 import app.identity.adapters.outbound.persistence.models  # noqa: F401
+import app.knowledge.adapters.outbound.persistence.models  # noqa: F401
 
 target_metadata = Base.metadata
 

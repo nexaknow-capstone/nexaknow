@@ -16,6 +16,13 @@ dependencies = [
     "python-dotenv>=1.0",
     # FastAPI needs it to parse multipart/form-data uploads (POST /documents)
     "python-multipart>=0.0.20",
+    # knowledge ingestion and the Copilot (docs/decisions/0022): text
+    # extraction for the accepted upload formats, and the OpenAI provider
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "python-pptx>=1.0",
+    "openai>=1.50",
 ]
 
 [project.optional-dependencies]
