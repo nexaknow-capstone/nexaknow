@@ -195,6 +195,29 @@ def test_employee_cannot_upload_and_the_denial_is_audited(
     assert audit_trail(migrated_engine) == [("user_employee", "document.upload", "denied")]
 
 
+# a job title is display data (docs/decisions/0015): an Employee titled
+# "CEO" is still an Employee, refused and audited like any other
+def test_a_job_title_grants_no_upload_rights(
+    client, sign_in_as, services, storage_dir, migrated_engine
+):
+    sign_in_as("user_admin")
+    assert client.put(
+        "/identity/users/user_employee/job-title", json={"job_title": "CEO"}
+    ).status_code == 200
+    sign_in_as("user_employee")
+
+    response = upload(client)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Upload not allowed"}
+    assert stored_files(storage_dir) == []
+    assert document_count(migrated_engine) == 0
+    assert audit_trail(migrated_engine) == [
+        ("user_admin", "user.job_title_change", "success"),
+        ("user_employee", "document.upload", "denied"),
+    ]
+
+
 def test_manager_cannot_upload_into_another_department(client, sign_in_as, services, migrated_engine):
     sign_in_as("user_manager")
 
