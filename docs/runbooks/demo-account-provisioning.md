@@ -52,9 +52,45 @@ Employees in their own department.
 
 Repeating a call with the same details is safe.
 
-## 4. Verify
+## 4. Set business titles (optional)
 
-- Each demo user signs in to the frontend; their role and department come
-  from `GET /identity/me`.
+As the Super Admin, open **Profile** in the frontend, enter your title
+(for example `CEO`) and choose **Save job title**; leave it empty to remove
+it. The header shows the new title at once (docs/decisions/0018).
+
+For other people, call `PUT /identity/users/{user_id}/job-title`, for
+example `{"job_title": "CEO"}`; `{"job_title": null}` clears it. Swagger at
+`/docs` needs a fresh Clerk token: tokens expire after about a minute, and
+an expired one is answered 401.
+The title is display data only and never changes what anyone may access
+(docs/decisions/0015). Changes are audited as `user.job_title_change`.
+
+## 5. Verify
+
+- Each demo user signs in to the frontend; their role, department and job
+  title come from `GET /identity/me`.
 - Or, as the Super Admin, call `GET /identity/users/{user_id}`.
 - Then call `GET /documents` as each user to see the role-filtered list.
+
+## 6. Try the approval workflow
+
+Use synthetic documents only.
+
+1. Sign in as a Manager and upload a file on the Documents screen, with an
+   access rule for their own department. It appears as Pending approval;
+   Employees do not see it yet.
+2. Sign in as the Super Admin. The pending document shows a **Review**
+   button; open it and choose **Approve** (keeps the Manager's proposed
+   rules) or **Reject**, then **Confirm rejection** (final).
+3. Sign in as an Employee of that department: an approved document is now
+   listed; a rejected one never is.
+4. As the Super Admin, open **Audit log**: the newest event is
+   `document.approve` or `document.reject` with the Super Admin's Clerk id
+   as actor (docs/decisions/0017, 0019). A Manager or Employee who calls
+   the review endpoints gets 403 and a `denied` event; one who calls
+   `GET /audit/events` gets 403 and an `audit.read` `denied` event.
+
+To replace the proposed rules on approval, call
+`POST /documents/{document_id}/approve` from `/docs` with a body such as
+`{"access_rules": [{"effect": "allow", "subject_type": "department",
+"subject_value": "finance"}]}`; the screen does not offer this yet.
