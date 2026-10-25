@@ -12,18 +12,21 @@ const DEMO_USERS: Record<string, User> = {
     email: 'admin@nexaknow.demo',
     role: 'super_admin',
     department: 'IT',
+    jobTitle: null,
   },
   'manager@nexaknow.demo': {
     name: 'Priya Nair',
     email: 'manager@nexaknow.demo',
     role: 'manager',
     department: 'Finance',
+    jobTitle: null,
   },
   'employee@nexaknow.demo': {
     name: 'Sam Okafor',
     email: 'employee@nexaknow.demo',
     role: 'employee',
     department: 'Operations',
+    jobTitle: null,
   },
 }
 

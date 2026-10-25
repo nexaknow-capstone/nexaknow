@@ -10,6 +10,23 @@ export const MANAGER: User = {
   email: 'priya@nexaknow.demo',
   role: 'manager',
   department: 'finance',
+  jobTitle: null,
+}
+
+export const EMPLOYEE: User = {
+  name: 'Sam Okafor',
+  email: 'sam@nexaknow.demo',
+  role: 'employee',
+  department: 'finance',
+  jobTitle: null,
+}
+
+export const SUPER_ADMIN: User = {
+  name: 'Alex Chen',
+  email: 'alex@nexaknow.demo',
+  role: 'super_admin',
+  department: 'it',
+  jobTitle: 'CEO',
 }
 
 /** One document exactly as the backend's GET /documents serializes it. */
@@ -54,6 +71,7 @@ export function renderSignedIn(
     signIn: vi.fn(),
     signOut: vi.fn(),
     getToken: vi.fn(async () => token),
+    refreshUser: vi.fn(async () => {}),
   }
   render(<AuthContext.Provider value={auth}>{ui}</AuthContext.Provider>)
   return auth

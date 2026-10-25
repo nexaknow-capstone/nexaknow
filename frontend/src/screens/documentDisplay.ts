@@ -33,6 +33,78 @@ export type LoadProblem = {
   action: 'sign-in' | 'retry' | null
 }
 
+/** File types the backend accepts (docs/decisions/0011). It checks the
+ *  content too; this list only avoids pointless uploads. */
+export const ACCEPTED_EXTENSIONS = ['.pdf', '.txt', '.csv', '.docx', '.xlsx', '.pptx'] as const
+
+/** The backend's default limit, DOCUMENT_MAX_UPLOAD_BYTES (25 MiB). */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+/** A reason not to send the file at all, or null when it may be sent. */
+export function checkFile(file: File | null): string | null {
+  if (!file) return 'Choose a file to upload.'
+  const name = file.name.toLowerCase()
+  if (!ACCEPTED_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+    return 'Choose a PDF, TXT, CSV, DOCX, XLSX or PPTX file.'
+  }
+  if (file.size === 0) return 'The file is empty.'
+  if (file.size > MAX_UPLOAD_BYTES) return 'The file is larger than 25 MB.'
+  return null
+}
+
+/** Department ids are lowercase and trimmed (docs/decisions/0016); the
+ *  backend compares them exactly, so "Finance " and "finance" must match. */
+export function normalizeDepartment(raw: string): string {
+  return raw.trim().toLowerCase()
+}
+
+// the backend's known upload messages (docs/decisions/0013) and what to show
+// for each; any other text is never displayed
+const UPLOAD_DETAILS: Record<string, string> = {
+  'File was blocked by malware scanning':
+    'The antivirus blocked this file. It was not stored.',
+  'File could not be scanned. Try again later.':
+    'The antivirus could not check the file right now. Nothing was stored; try again later.',
+  'Uploads are not available': 'Uploads are not available right now. Nothing was stored.',
+  'File exceeds the maximum upload size': 'The file is larger than 25 MB.',
+  'Unsupported file type': 'Choose a PDF, TXT, CSV, DOCX, XLSX or PPTX file.',
+  'Not a valid PDF': 'The file is not a valid PDF.',
+  'Not a valid Office file': 'The file is not a valid Word, Excel or PowerPoint file.',
+  'Text files must be UTF-8': 'Text and CSV files must be saved as UTF-8.',
+  'Text files cannot contain binary data': 'The text file contains binary data.',
+  'File is empty': 'The file is empty.',
+  'File is required': 'Choose a file to upload.',
+  'File name is missing': 'The file needs a name.',
+  'File name is too long': 'The file name is too long.',
+  'File name contains invalid characters': 'The file name contains invalid characters.',
+  'Invalid owning department': 'Enter a valid department.',
+  'Invalid access rules': 'One of the access rules is not valid.',
+}
+
+/** What to tell the uploader when an upload fails. Only known backend
+ *  messages are translated; nothing from the response is shown as is. */
+export function describeUploadError(error: unknown): LoadProblem {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return { message: 'Your session has expired. Sign in again to upload.', action: 'sign-in' }
+    }
+    if (error.kind === 'network') {
+      return { message: 'Could not reach the server. Check the documents list before trying again.', action: 'retry' }
+    }
+    if (error.status === 403) {
+      return {
+        message:
+          'You are not allowed to upload into this department or with these access rules.',
+        action: null,
+      }
+    }
+    const known = error.detail ? UPLOAD_DETAILS[error.detail] : undefined
+    if (known) return { message: known, action: error.status === 503 ? 'retry' : null }
+    if (error.status === 413) return { message: UPLOAD_DETAILS['File exceeds the maximum upload size'], action: null }
+  }
+  return { message: 'The upload failed. Check the documents list before trying again.', action: 'retry' }
+}
+
 export function describeLoadError(error: unknown): LoadProblem {
   if (error instanceof ApiError) {
     if (error.kind === 'no-token' || error.status === 401) {
@@ -43,4 +115,31 @@ export function describeLoadError(error: unknown): LoadProblem {
     }
   }
   return { message: 'Could not load documents. Please try again.', action: 'retry' }
+}
+
+/** A failed approval or rejection; `reload` asks the screen to fetch the
+ *  list again because the document changed or disappeared meanwhile. */
+export type ReviewProblem = LoadProblem & { reload: boolean }
+
+/** What to tell a Super Admin when approving or rejecting fails
+ *  (docs/decisions/0017). Only the status is used, never the body. */
+export function describeReviewError(error: unknown): ReviewProblem {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return { message: 'Your session has expired. Sign in again to review documents.', action: 'sign-in', reload: false }
+    }
+    if (error.kind === 'network') {
+      return { message: 'Could not reach the server. Check the documents list before trying again.', action: null, reload: false }
+    }
+    if (error.status === 403) {
+      return { message: 'Only a Super Admin can approve or reject documents.', action: null, reload: false }
+    }
+    if (error.status === 404) {
+      return { message: 'This document no longer exists. The list has been refreshed.', action: null, reload: true }
+    }
+    if (error.status === 409) {
+      return { message: 'This document has already been reviewed. The list has been refreshed.', action: null, reload: true }
+    }
+  }
+  return { message: 'The review could not be completed. Check the documents list before trying again.', action: null, reload: true }
 }

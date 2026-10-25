@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react'
-import { listDocuments, type DocumentSummary } from '../api/documents'
+import { Check, X } from 'lucide-react'
+import {
+  listDocuments,
+  reviewDocument,
+  type DocumentSummary,
+  type ReviewDecision,
+} from '../api/documents'
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
+import { UploadForm } from '../components/UploadForm'
 import {
   STATUS_LABELS,
   describeLoadError,
+  describeReviewError,
   formatDate,
   formatSize,
   type LoadProblem,
@@ -19,6 +27,11 @@ type Load =
   | { kind: 'ready'; documents: DocumentSummary[] }
   | { kind: 'error'; problem: LoadProblem }
 
+/** The result of the last approval or rejection, shown above the list. */
+type Notice =
+  | { kind: 'done'; message: string }
+  | { kind: 'failed'; problem: LoadProblem }
+
 const STATUS_STYLES: Record<DocumentSummary['status'], string> = {
   pending_approval: 'text-warn',
   approved: 'text-muted',
@@ -28,10 +41,20 @@ const STATUS_STYLES: Record<DocumentSummary['status'], string> = {
 export function Documents() {
   // the backend decides which documents this person may see, from the Clerk
   // token alone; role and department are never sent
-  const { getToken, signOut } = useAuth()
+  const { user, getToken, signOut } = useAuth()
+  // uploading is offered to the roles that may upload; the backend still
+  // checks every upload
+  const canUpload = user?.role === 'super_admin' || user?.role === 'manager'
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState<DocumentSummary | null>(null)
+  // approving and rejecting are offered to Super Admins for pending
+  // documents; the backend checks the role and the status again
+  const isSuperAdmin = user?.role === 'super_admin'
+  const [reviewing, setReviewing] = useState<ReviewDecision | null>(null)
+  const [confirmReject, setConfirmReject] = useState(false)
+  const [reviewError, setReviewError] = useState<LoadProblem | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -47,6 +70,47 @@ export function Documents() {
     }
   }, [getToken, attempt])
 
+  function open(document: DocumentSummary) {
+    setSelected(document)
+    setConfirmReject(false)
+    setReviewError(null)
+  }
+
+  function close() {
+    if (reviewing) return
+    setSelected(null)
+  }
+
+  async function review(document: DocumentSummary, decision: ReviewDecision) {
+    // the buttons are disabled while a decision is sent; React applies that
+    // before the next click, so a double click sends one request
+    if (reviewing) return
+    setReviewing(decision)
+    setReviewError(null)
+    try {
+      const reviewed = await reviewDocument(getToken, document.id, decision)
+      setSelected(null)
+      setNotice({
+        kind: 'done',
+        message: `${decision === 'approve' ? 'Approved' : 'Rejected'} “${reviewed.filename}”.`,
+      })
+      setAttempt((n) => n + 1)
+    } catch (error: unknown) {
+      const problem = describeReviewError(error)
+      if (problem.reload) {
+        // the document changed or disappeared meanwhile: show the fresh list
+        setSelected(null)
+        setNotice({ kind: 'failed', problem })
+        setAttempt((n) => n + 1)
+      } else {
+        setReviewError(problem)
+      }
+    } finally {
+      setReviewing(null)
+      setConfirmReject(false)
+    }
+  }
+
   function retry() {
     setLoad({ kind: 'loading' })
     setAttempt((n) => n + 1)
@@ -54,8 +118,20 @@ export function Documents() {
 
   return (
     <div className="flex flex-col gap-6">
+      {canUpload && <UploadForm onUploaded={() => setAttempt((n) => n + 1)} />}
+
       <div>
         <h2 className="text-xl font-semibold">Knowledge base</h2>
+
+        {notice?.kind === 'done' && (
+          <p role="status" className="mt-3 flex items-center gap-2 text-sm text-ok">
+            <Check size={16} aria-hidden="true" className="shrink-0" />
+            {notice.message}
+          </p>
+        )}
+        {notice?.kind === 'failed' && (
+          <p role="alert" className="mt-3 text-sm text-deny">{notice.problem.message}</p>
+        )}
 
         {load.kind === 'loading' && (
           <p className="mt-4 text-sm text-muted">Loading documents…</p>
@@ -94,7 +170,7 @@ export function Documents() {
                   <td className="py-2 pr-4">
                     <button
                       type="button"
-                      onClick={() => setSelected(d)}
+                      onClick={() => open(d)}
                       className="text-left text-brand underline"
                     >
                       {d.filename}
@@ -102,7 +178,19 @@ export function Documents() {
                     </button>
                   </td>
                   <td className="py-2 pr-4 text-muted">{d.owningDepartment}</td>
-                  <td className={`py-2 pr-4 ${STATUS_STYLES[d.status]}`}>{STATUS_LABELS[d.status]}</td>
+                  <td className={`py-2 pr-4 ${STATUS_STYLES[d.status]}`}>
+                    {STATUS_LABELS[d.status]}
+                    {isSuperAdmin && d.status === 'pending_approval' && (
+                      <button
+                        type="button"
+                        onClick={() => open(d)}
+                        aria-label={`Review ${d.filename}`}
+                        className="ml-3 rounded-md border border-line px-2 py-1 text-xs font-semibold text-ink hover:bg-paper"
+                      >
+                        Review
+                      </button>
+                    )}
+                  </td>
                   <td className="py-2 pr-4 text-muted">{formatSize(d.sizeBytes)}</td>
                   <td className="py-2 text-muted">{formatDate(d.uploadedAt)}</td>
                 </tr>
@@ -133,10 +221,58 @@ export function Documents() {
               )}
             </dl>
 
+            {isSuperAdmin && selected.status === 'pending_approval' && (
+              <section aria-labelledby="review-title" className="mt-4 border-t border-line pt-4">
+                <h4 id="review-title" className="text-sm font-semibold">Review</h4>
+                <p className="mt-1 text-sm text-muted">
+                  Approving makes the document available under the access rules the uploader
+                  proposed. Rejection is final.
+                </p>
+                {confirmReject ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <p className="w-full text-sm font-semibold text-deny">
+                      Reject “{selected.filename}”? This cannot be undone.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => review(selected, 'reject')}
+                      disabled={reviewing !== null}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-md bg-deny px-4 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {reviewing === 'reject' ? 'Rejecting…' : 'Confirm rejection'}
+                    </button>
+                    <Button variant="secondary" onClick={() => setConfirmReject(false)} disabled={reviewing !== null}>
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button onClick={() => review(selected, 'approve')} disabled={reviewing !== null}>
+                      <Check size={16} aria-hidden="true" />
+                      {reviewing === 'approve' ? 'Approving…' : 'Approve'}
+                    </Button>
+                    <Button variant="secondary" onClick={() => setConfirmReject(true)} disabled={reviewing !== null}>
+                      <X size={16} aria-hidden="true" />
+                      Reject
+                    </Button>
+                  </div>
+                )}
+                {reviewError && (
+                  <div role="alert" className="mt-3 flex flex-wrap items-center gap-3">
+                    <p className="text-sm text-deny">{reviewError.message}</p>
+                    {reviewError.action === 'sign-in' && (
+                      <Button variant="secondary" onClick={signOut}>Sign in again</Button>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
             <button
               type="button"
-              onClick={() => setSelected(null)}
-              className="mt-4 rounded-md border border-line px-4 py-2 text-sm font-semibold hover:bg-paper"
+              onClick={close}
+              disabled={reviewing !== null}
+              className="mt-4 rounded-md border border-line px-4 py-2 text-sm font-semibold hover:bg-paper disabled:cursor-not-allowed disabled:opacity-60"
             >
               Close
             </button>

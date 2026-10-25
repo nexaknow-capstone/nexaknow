@@ -26,8 +26,25 @@ describe('fetchCurrentUser', () => {
       email: 'alex@nexaknow.demo',
       role: 'manager',
       department: 'Finance',
+      jobTitle: null,
     })
   })
+
+  it('takes the job title from the backend, never from Clerk', async () => {
+    respondWith(200, { id: 'u1', role: 'super_admin', department: 'it', job_title: 'CEO' })
+    const user = await fetchCurrentUser(identity, token)
+    expect(user.jobTitle).toBe('CEO')
+    expect(user.role).toBe('super_admin')
+  })
+
+  it.each([null, '', '   ', 42, undefined])(
+    'treats a missing or unusable job title (%j) as none',
+    async (jobTitle) => {
+      respondWith(200, { id: 'u1', role: 'employee', department: 'it', job_title: jobTitle })
+      const user = await fetchCurrentUser(identity, token)
+      expect(user.jobTitle).toBeNull()
+    }
+  )
 
   it('calls the relative /api path with the Clerk bearer token', async () => {
     const fetchMock = respondWith(200, { id: 'u1', role: 'employee', department: 'IT' })

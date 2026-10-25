@@ -3,9 +3,9 @@ import { RoleBadge } from '../components/RoleBadge'
 import { useAuth } from '../auth/useAuth'
 import type { Role, User } from '../auth/context'
 const INITIAL_USERS: User[] = [
-  { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'super_admin', department: 'IT' },
-  { name: 'Priya Nair', email: 'manager@nexaknow.demo', role: 'manager', department: 'Finance' },
-  { name: 'Sam Okafor', email: 'employee@nexaknow.demo', role: 'employee', department: 'Operations' },
+  { name: 'Alex Chen', email: 'admin@nexaknow.demo', role: 'super_admin', department: 'IT', jobTitle: null },
+  { name: 'Priya Nair', email: 'manager@nexaknow.demo', role: 'manager', department: 'Finance', jobTitle: null },
+  { name: 'Sam Okafor', email: 'employee@nexaknow.demo', role: 'employee', department: 'Operations', jobTitle: null },
 ]
 
 export function Admin() {
@@ -25,7 +25,7 @@ export function Admin() {
     <div>
       <h2 className="text-xl font-semibold">User management</h2>
       <p className="mt-1 text-sm text-muted">
-        Role changes take effect immediately and are recorded in the audit log.
+        Preview only: these are sample users, and role changes here are not saved.
       </p>
 
       <table className="mt-4 w-full max-w-3xl border-collapse text-left text-sm">

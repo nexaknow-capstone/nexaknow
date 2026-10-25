@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { listDocuments } from './documents'
+import { listDocuments, reviewDocument, uploadDocument } from './documents'
 import { ApiError } from './http'
 
 const token = async () => 'session-token'
@@ -169,5 +169,120 @@ describe('listDocuments', () => {
 
     expect(error.kind).toBe('no-token')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('uploadDocument', () => {
+  const file = new File(['%PDF-1.7 synthetic'], 'Q3 Budget.pdf', { type: 'application/pdf' })
+
+  it('sends the file, department and explicit rules as the backend expects', async () => {
+    const fetchMock = respondWith(201, pending)
+
+    await uploadDocument(token, {
+      file,
+      owningDepartment: 'finance',
+      accessRules: [
+        { effect: 'allow', subjectType: 'department', subjectValue: 'finance' },
+        { effect: 'deny', subjectType: 'role', subjectValue: 'employee' },
+      ],
+    })
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/documents')
+    expect(init.method).toBe('POST')
+    const body = init.body as FormData
+    expect(body.get('file')).toBe(file)
+    expect(body.get('owning_department')).toBe('finance')
+    expect(JSON.parse(body.get('access_rules') as string)).toEqual([
+      { effect: 'allow', subject_type: 'department', subject_value: 'finance' },
+      { effect: 'deny', subject_type: 'role', subject_value: 'employee' },
+    ])
+  })
+
+  // no rule is ever added by default (docs/decisions/0013)
+  it('sends an empty rule list when the uploader chose none', async () => {
+    const fetchMock = respondWith(201, pending)
+
+    await uploadDocument(token, { file, owningDepartment: 'finance', accessRules: [] })
+
+    const body = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData
+    expect(body.get('access_rules')).toBe('[]')
+  })
+
+  it('returns the stored document in frontend naming', async () => {
+    respondWith(201, pending)
+
+    const document = await uploadDocument(token, { file, owningDepartment: 'finance', accessRules: [] })
+
+    expect(document).toMatchObject({ filename: 'Q3 Budget.pdf', status: 'pending_approval', owningDepartment: 'finance' })
+    expect(document).not.toHaveProperty('storage_key')
+  })
+
+  it('rejects a malformed success response', async () => {
+    respondWith(201, { ...pending, status: 'indexed' })
+
+    const error = await failure(uploadDocument(token, { file, owningDepartment: 'finance', accessRules: [] }))
+
+    expect(error.kind).toBe('invalid-response')
+  })
+
+  it('passes on a refusal with the backend detail', async () => {
+    respondWith(422, { detail: 'File was blocked by malware scanning' })
+
+    const error = await failure(uploadDocument(token, { file, owningDepartment: 'finance', accessRules: [] }))
+
+    expect(error.status).toBe(422)
+    expect(error.detail).toBe('File was blocked by malware scanning')
+  })
+})
+
+describe('reviewDocument', () => {
+  const decided = (status: string) => ({
+    ...pending, status, reviewed_by: 'user_admin', reviewed_at: '2026-10-16T10:30:00Z',
+  })
+
+  it.each([
+    ['approve', 'approved'],
+    ['reject', 'rejected'],
+  ] as const)('%ss with a POST and no body, and returns the decided document', async (decision, status) => {
+    const fetchMock = respondWith(200, decided(status))
+
+    const document = await reviewDocument(token, pending.id, decision)
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe(`/api/documents/${pending.id}/${decision}`)
+    expect(init.method).toBe('POST')
+    expect(init.body).toBeUndefined()
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer session-token')
+    expect(document).toMatchObject({ id: pending.id, status, reviewedAt: '2026-10-16T10:30:00Z' })
+  })
+
+  // the path is built only from a real id, never from arbitrary text
+  it('sends nothing for an id that is not a UUID', async () => {
+    const fetchMock = respondWith(200, decided('approved'))
+
+    await expect(reviewDocument(token, '../users', 'approve')).rejects.toThrow()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['another document', { ...decided('approved'), id: approved.id }],
+    ['the wrong status', decided('pending_approval')],
+    ['an unknown status', decided('indexed')],
+  ])('rejects an answer about %s', async (_case, body) => {
+    respondWith(200, body)
+
+    const error = await failure(reviewDocument(token, pending.id, 'approve'))
+
+    expect(error.kind).toBe('invalid-response')
+  })
+
+  it('passes on the status and never reads the error body', async () => {
+    respondWith(409, { detail: 'Document is not pending approval' })
+
+    const error = await failure(reviewDocument(token, pending.id, 'reject'))
+
+    expect(error.status).toBe(409)
+    expect(error.detail).toBeNull()
   })
 })

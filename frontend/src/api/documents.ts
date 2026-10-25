@@ -1,4 +1,4 @@
-import { ApiError, apiGet } from './http'
+import { ApiError, apiGet, apiPost, apiPostForm } from './http'
 
 /** The document stages the backend has today (docs/decisions/0010). */
 export type DocumentStatus = 'pending_approval' | 'approved' | 'rejected'
@@ -37,6 +37,77 @@ export async function listDocuments(
   const body = await apiGet('/documents', getToken)
   if (!Array.isArray(body)) throw malformed()
   return body.map(toDocumentSummary)
+}
+
+/** One explicit access rule, as the backend's access policy defines it
+ *  (docs/decisions/0009). The backend checks scope and validity. */
+export type AccessRule = {
+  effect: 'allow' | 'deny'
+  subjectType: 'role' | 'department' | 'user'
+  subjectValue: string
+}
+
+export type UploadRequest = {
+  file: File
+  owningDepartment: string
+  /** Explicit rules only; [] is valid and grants nobody else access. */
+  accessRules: AccessRule[]
+}
+
+/**
+ * Uploads a document as the signed-in user (POST /documents, decision 0013)
+ * and returns it as the backend stored it. The backend decides whether the
+ * caller may upload, scans the file and sets its status.
+ */
+export async function uploadDocument(
+  getToken: () => Promise<string | null>,
+  request: UploadRequest
+): Promise<DocumentSummary> {
+  const form = new FormData()
+  form.append('file', request.file)
+  form.append('owning_department', request.owningDepartment)
+  form.append(
+    'access_rules',
+    JSON.stringify(
+      request.accessRules.map((rule) => ({
+        effect: rule.effect,
+        subject_type: rule.subjectType,
+        subject_value: rule.subjectValue,
+      }))
+    )
+  )
+  return toDocumentSummary(await apiPostForm('/documents', form, getToken))
+}
+
+export type ReviewDecision = 'approve' | 'reject'
+
+const DECIDED_STATUS: Record<ReviewDecision, DocumentStatus> = {
+  approve: 'approved',
+  reject: 'rejected',
+}
+
+/**
+ * Approves or rejects a pending document (Super Admin only; POST
+ * /documents/{id}/approve or /reject, docs/decisions/0017) and returns it as
+ * the backend stored it. Approval keeps the uploader's proposed access rules.
+ * The backend checks the role, the document and its status; a document that
+ * is no longer pending answers 409.
+ */
+export async function reviewDocument(
+  getToken: () => Promise<string | null>,
+  documentId: string,
+  decision: ReviewDecision
+): Promise<DocumentSummary> {
+  // only a real id goes into the path, so it can never point elsewhere
+  if (!UUID.test(documentId)) throw new Error('Not a document id')
+  const document = toDocumentSummary(
+    await apiPost(`/documents/${documentId}/${decision}`, getToken)
+  )
+  // the answer must be the document asked about, in the decided status
+  if (document.id !== documentId || document.status !== DECIDED_STATUS[decision]) {
+    throw malformed()
+  }
+  return document
 }
 
 // apiGet returns `unknown`: every field is checked before it is used, and

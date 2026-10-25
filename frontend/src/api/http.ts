@@ -11,20 +11,29 @@ export type ApiFailure = 'no-token' | 'http' | 'network' | 'invalid-response'
 
 /**
  * The one error type for backend calls. The message is safe to show and never
- * contains the token or the response body; error bodies are not read at all.
+ * contains the token or the response body.
+ *
+ * `detail` is the backend's `{"detail": "..."}` text, read only for requests
+ * that ask for it (uploads, docs/decisions/0016) and never logged. Screens
+ * must not show it directly: they translate known messages and fall back to
+ * their own text for anything else.
  */
 export class ApiError extends Error {
   readonly kind: ApiFailure
   /** The HTTP status when the backend answered, otherwise null. */
   readonly status: number | null
+  readonly detail: string | null
 
-  constructor(kind: ApiFailure, status: number | null, message: string) {
+  constructor(kind: ApiFailure, status: number | null, message: string, detail: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.kind = kind
     this.status = status
+    this.detail = detail
   }
 }
+
+const MAX_DETAIL_LENGTH = 200
 
 /**
  * GET a backend endpoint as the signed-in user and return its JSON body.
@@ -35,11 +44,60 @@ export class ApiError extends Error {
  * stays on our own origin and the token can never be sent anywhere else.
  *
  * The result is `unknown` on purpose: callers check its shape before using it,
- * rather than trusting a cast.
+ * rather than trusting a cast. Error bodies are not read.
  */
-export async function apiGet(
+export function apiGet(
   path: string,
   getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'GET' }, false)
+}
+
+/**
+ * POST multipart form data (a file upload) as the signed-in user and return
+ * the JSON body. The browser sets the multipart Content-Type and boundary.
+ * On failure the backend's `detail` text is kept on the ApiError so the
+ * caller can recognise known messages (for example a file blocked by the
+ * malware scanner).
+ */
+export function apiPostForm(
+  path: string,
+  form: FormData,
+  getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'POST', body: form }, true)
+}
+
+/**
+ * POST with no body as the signed-in user (an action such as approving a
+ * document) and return the JSON body. Like apiGet, error bodies are not read:
+ * the status tells the caller what happened.
+ */
+export function apiPost(
+  path: string,
+  getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'POST' }, false)
+}
+
+/**
+ * PUT a JSON body as the signed-in user and return the JSON answer. The
+ * backend's `detail` text is kept on failure so the caller can translate its
+ * known validation messages (docs/decisions/0018).
+ */
+export function apiPutJson(
+  path: string,
+  body: unknown,
+  getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'PUT', body: JSON.stringify(body) }, true)
+}
+
+async function send(
+  path: string,
+  getToken: () => Promise<string | null>,
+  init: { method: 'GET' | 'POST' | 'PUT'; body?: FormData | string },
+  readErrorDetail: boolean
 ): Promise<unknown> {
   if (!path.startsWith('/')) {
     throw new Error(`API paths start with "/": ${path}`)
@@ -55,8 +113,13 @@ export async function apiGet(
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        // a string body is JSON; FormData sets its own multipart type
+        ...(typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+      },
       // The backend sends Cache-Control: no-store; this keeps the browser from
       // answering from its cache with another moment's (or user's) data.
       cache: 'no-store',
@@ -66,7 +129,8 @@ export async function apiGet(
   }
 
   if (!response.ok) {
-    throw new ApiError('http', response.status, `Request failed (${response.status}).`)
+    const detail = readErrorDetail ? await errorDetail(response) : null
+    throw new ApiError('http', response.status, `Request failed (${response.status}).`, detail)
   }
 
   // Every endpoint answers JSON. Anything else (for example the app's HTML
@@ -80,4 +144,19 @@ export async function apiGet(
   } catch {
     throw new ApiError('invalid-response', response.status, 'Unexpected response from the server.')
   }
+}
+
+// only a short string `detail` is kept; anything else (FastAPI's list of
+// validation errors, HTML from a proxy, unreadable bodies) becomes null
+async function errorDetail(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json()
+    if (typeof body === 'object' && body !== null && 'detail' in body) {
+      const detail = (body as { detail: unknown }).detail
+      if (typeof detail === 'string' && detail.length <= MAX_DETAIL_LENGTH) return detail
+    }
+  } catch {
+    // not JSON: there is no detail to read
+  }
+  return null
 }

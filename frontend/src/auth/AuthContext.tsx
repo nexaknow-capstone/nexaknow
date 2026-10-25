@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useUser, useClerk, useAuth as useClerkAuth } from '@clerk/react'
 import { AuthContext } from './context'
 import type { User } from './context'
@@ -22,22 +22,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
 
+  // name and email from Clerk; role, department and title from PostgreSQL
+  const loadUser = useCallback(async (): Promise<User | null> => {
+    if (!clerkUser) return null
+    return fetchCurrentUser(
+      {
+        name: clerkUser.fullName,
+        email: clerkUser.primaryEmailAddress?.emailAddress ?? null,
+      },
+      getToken
+    )
+  }, [clerkUser, getToken])
+
+  // after a profile change: the new values replace the old ones; a failure
+  // is the caller's to report, and the user shown stays as it was
+  const refreshUser = useCallback(async () => {
+    const user = await loadUser()
+    setStatus({ kind: 'ready', user })
+  }, [loadUser])
+
   useEffect(() => {
     if (!isLoaded) return
     let cancelled = false
 
-    async function resolve(): Promise<User | null> {
-      if (!clerkUser) return null
-      return fetchCurrentUser(
-        {
-          name: clerkUser.fullName,
-          email: clerkUser.primaryEmailAddress?.emailAddress ?? null,
-        },
-        getToken
-      )
-    }
-
-    resolve()
+    loadUser()
       .then((user) => {
         if (!cancelled) setStatus({ kind: 'ready', user })
       })
@@ -59,7 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [isLoaded, clerkUser, getToken])
+  }, [isLoaded, loadUser])
 
   if (!isLoaded || status.kind === 'loading') {
     return (
@@ -114,7 +122,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user: status.user, signIn: () => {}, signOut: () => signOut(), getToken }}
+      value={{
+        user: status.user,
+        signIn: () => {},
+        signOut: () => signOut(),
+        getToken,
+        refreshUser,
+      }}
     >
       {children}
     </AuthContext.Provider>
