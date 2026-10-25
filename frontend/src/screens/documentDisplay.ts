@@ -1,11 +1,42 @@
 import type { DocumentStatus } from '../api/documents'
 import { ApiError } from '../api/http'
+import type { DocumentIndex, IndexProblem } from '../api/knowledge'
 
 /** Readable labels for the backend's statuses; the values stay as sent. */
 export const STATUS_LABELS: Record<DocumentStatus, string> = {
   pending_approval: 'Pending approval',
   approved: 'Approved',
   rejected: 'Rejected',
+}
+
+/** Safe explanations of why a document is not available to the Copilot
+ *  (specification §6: "Processing Failed: a safe explanation"). */
+const PROBLEM_LABELS: Record<IndexProblem, string> = {
+  extraction_failed: 'its text could not be read',
+  no_text: 'it contains no readable text (for example a scanned PDF)',
+  too_large: 'it is too large to index',
+  embeddings_unavailable: 'the AI provider was unavailable',
+  storage_unavailable: 'the file could not be read from storage',
+}
+
+/** Whether an approved document can be used by the Copilot, in plain words. */
+export function describeIndex(index: DocumentIndex | undefined, providerConfigured: boolean): string {
+  const state = index?.state ?? 'queued'
+  const because = index?.problem ? `: ${PROBLEM_LABELS[index.problem]}` : ''
+  switch (state) {
+    case 'indexed':
+      return 'Available to the Copilot'
+    case 'indexing':
+      return 'Being prepared for the Copilot'
+    case 'failed':
+      return `Not yet available to the Copilot${because}. It will be retried.`
+    case 'not_indexable':
+      return `Not available to the Copilot${because}`
+    default:
+      return providerConfigured
+        ? 'Waiting to be prepared for the Copilot'
+        : 'Waiting: the AI provider is not configured yet'
+  }
 }
 
 export function formatDate(iso: string | null): string {

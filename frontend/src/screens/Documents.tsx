@@ -6,6 +6,7 @@ import {
   type DocumentSummary,
   type ReviewDecision,
 } from '../api/documents'
+import { knowledgeStatus, reindexDocument, type KnowledgeStatus } from '../api/knowledge'
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
 import { UploadForm } from '../components/UploadForm'
@@ -14,6 +15,7 @@ import { DeletionAdmin } from '../components/DeletionAdmin'
 import { MyDeletionRequests } from '../components/MyDeletionRequests'
 import {
   STATUS_LABELS,
+  describeIndex,
   describeLoadError,
   describeReviewError,
   formatDate,
@@ -61,6 +63,11 @@ export function Documents() {
   // the deletion panels load only when opened, so the list stays fast
   const [showDeletions, setShowDeletions] = useState(false)
   const isManager = user?.role === 'manager'
+  // whether approved documents are available to the Copilot; when it cannot
+  // be loaded the list still shows, just without this column of information
+  const [index, setIndex] = useState<KnowledgeStatus | null>(null)
+  const [reindexing, setReindexing] = useState(false)
+  const [reindexError, setReindexError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -71,15 +78,40 @@ export function Documents() {
       .catch((error: unknown) => {
         if (!cancelled) setLoad({ kind: 'error', problem: describeLoadError(error) })
       })
+    knowledgeStatus(getToken)
+      .then((status) => {
+        if (!cancelled) setIndex(status)
+      })
+      .catch(() => {
+        if (!cancelled) setIndex(null)
+      })
     return () => {
       cancelled = true
     }
   }, [getToken, attempt])
 
+  // Super Admin only; the backend checks the role again and audits it
+  async function reindex(document: DocumentSummary) {
+    if (reindexing) return
+    setReindexing(true)
+    setReindexError(null)
+    try {
+      await reindexDocument(getToken, document.id)
+      setSelected(null)
+      setNotice({ kind: 'done', message: `“${document.filename}” will be prepared for the Copilot again.` })
+      setAttempt((n) => n + 1)
+    } catch {
+      setReindexError('The document could not be queued again. Please try again.')
+    } finally {
+      setReindexing(false)
+    }
+  }
+
   function open(document: DocumentSummary) {
     setSelected(document)
     setConfirmReject(false)
     setReviewError(null)
+    setReindexError(null)
   }
 
   function close() {
@@ -189,6 +221,11 @@ export function Documents() {
                     {d.deletionRequest && (
                       <span className="ml-2 text-xs font-semibold text-warn">Deletion requested</span>
                     )}
+                    {d.status === 'approved' && index && (
+                      <span className="block text-xs text-faint">
+                        {describeIndex(index.documents.get(d.id), index.providerConfigured)}
+                      </span>
+                    )}
                     {isSuperAdmin && d.status === 'pending_approval' && (
                       <button
                         type="button"
@@ -247,7 +284,21 @@ export function Documents() {
               {selected.reviewedAt && (
                 <Detail label="Reviewed">{formatDate(selected.reviewedAt)}</Detail>
               )}
+              {selected.status === 'approved' && index && (
+                <Detail label="Copilot">
+                  {describeIndex(index.documents.get(selected.id), index.providerConfigured)}
+                </Detail>
+              )}
             </dl>
+
+            {isSuperAdmin && selected.status === 'approved' && index && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={() => reindex(selected)} disabled={reindexing}>
+                  {reindexing ? 'Queuing…' : 'Prepare for the Copilot again'}
+                </Button>
+                {reindexError && <p role="alert" className="text-sm text-deny">{reindexError}</p>}
+              </div>
+            )}
 
             {isSuperAdmin && selected.status === 'pending_approval' && (
               <section aria-labelledby="review-title" className="mt-4 border-t border-line pt-4">
