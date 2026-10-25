@@ -6,6 +6,7 @@ from app.shared.infrastructure.database import Base
 
 # every module's ORM models must be imported here so their tables are
 # registered in Base.metadata before Alembic reads it
+import app.ai.adapters.outbound.persistence.models  # noqa: F401
 import app.audit.adapters.outbound.persistence.models  # noqa: F401
 import app.documents.adapters.outbound.persistence.models  # noqa: F401
 import app.identity.adapters.outbound.persistence.models  # noqa: F401

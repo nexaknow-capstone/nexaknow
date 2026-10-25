@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from app.ai.adapters.outbound.persistence.models import ChatSessionRecord
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.audit.domain.events import AuditEvent
 from app.documents.adapters.outbound.persistence.models import (
@@ -80,7 +81,7 @@ SEEDED_USERS = (
 
 
 # seeds the migrated test database, runs the real app against it, and
-# afterwards removes all documents, audit events, users and
+# afterwards removes all conversations, documents, audit events, users and
 # authentication overrides
 @pytest.fixture
 def client(migrated_engine, monkeypatch):
@@ -96,7 +97,9 @@ def client(migrated_engine, monkeypatch):
 
     app.dependency_overrides.clear()
     with Session(migrated_engine) as session:
-        # chunks, index states and deletion requests cascade with documents
+        # messages cascade with their conversation; chunks, index states and
+        # deletion requests with their document
+        session.execute(delete(ChatSessionRecord))
         session.execute(delete(DocumentAccessRuleRecord))
         session.execute(delete(DocumentRecord))
         session.execute(delete(AuditEventRecord))
