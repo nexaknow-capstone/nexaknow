@@ -12,6 +12,8 @@ export type ManagedUser = {
   role: Role
   department: string
   jobTitle: string | null
+  /** False while the account is disabled (docs/decisions/0023). */
+  active: boolean
   name: string | null
   email: string | null
 }
@@ -51,6 +53,22 @@ export async function setUserJobTitle(
   )
 }
 
+/**
+ * Disables (offboarding) or re-enables another user (Super Admin only,
+ * docs/decisions/0023). The backend refuses a disabled account on every
+ * request from then on; nothing here enforces it.
+ */
+export async function setUserStatus(
+  getToken: () => Promise<string | null>,
+  userId: string,
+  active: boolean
+): Promise<ManagedUser> {
+  return toManagedUser(
+    await apiPutJson(`/identity/users/${pathId(userId)}/status`, { active }, getToken),
+    false
+  )
+}
+
 /** Gives a Clerk user a NexaKnow role and department (POST /identity/users). */
 export async function provisionUser(
   getToken: () => Promise<string | null>,
@@ -76,11 +94,12 @@ function pathId(userId: string): string {
 function toManagedUser(item: unknown, withContact: boolean): ManagedUser {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) throw malformed()
   const raw = item as Record<string, unknown>
-  const { id, role, department, job_title: jobTitle, name, email } = raw
+  const { id, role, department, job_title: jobTitle, active, name, email } = raw
   if (typeof id !== 'string' || id === '') throw malformed()
   if (typeof role !== 'string' || !ROLES.includes(role)) throw malformed()
   if (typeof department !== 'string' || department === '') throw malformed()
   if (jobTitle !== null && typeof jobTitle !== 'string') throw malformed()
+  if (typeof active !== 'boolean') throw malformed()
   const optional = (value: unknown) => {
     if (value === undefined && !withContact) return null
     if (value !== null && typeof value !== 'string') throw malformed()
@@ -91,6 +110,7 @@ function toManagedUser(item: unknown, withContact: boolean): ManagedUser {
     role: role as Role,
     department,
     jobTitle: jobTitle as string | null,
+    active,
     name: optional(name),
     email: optional(email),
   }

@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { listUsers, provisionUser, setUserAccess, setUserJobTitle } from './users'
+import { listUsers, provisionUser, setUserAccess, setUserJobTitle, setUserStatus } from './users'
 
 const token = async () => 'session-token'
 const ROW = {
-  id: 'user_2abc', role: 'manager', department: 'finance', job_title: null,
+  id: 'user_2abc', role: 'manager', department: 'finance', job_title: null, active: true,
   name: 'Mainul Fahim', email: 'fahim@example.com',
 }
 
@@ -34,7 +34,7 @@ describe('listUsers', () => {
 
     expect(sent(fetchMock)[0]).toBe('/api/identity/users')
     expect(users).toEqual([{
-      id: 'user_2abc', role: 'manager', department: 'finance', jobTitle: null,
+      id: 'user_2abc', role: 'manager', department: 'finance', jobTitle: null, active: true,
       name: 'Mainul Fahim', email: 'fahim@example.com',
     }])
   })
@@ -53,6 +53,8 @@ describe('listUsers', () => {
     ['an unknown role', [{ ...ROW, role: 'owner' }]],
     ['a missing department', [{ ...ROW, department: '' }]],
     ['a name that is not text', [{ ...ROW, name: 5 }]],
+    ['a missing status', [{ ...ROW, active: undefined }]],
+    ['a status that is not a boolean', [{ ...ROW, active: 'false' }]],
   ])('rejects %s', async (_case, body) => {
     respondWith(200, body)
 
@@ -90,6 +92,25 @@ describe('changes', () => {
     expect(url).toBe('/api/identity/users')
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body as string)).toEqual({ user_id: 'user_2new', role: 'employee', department: 'hr' })
+  })
+
+  it('PUTs the account status for another user (offboarding)', async () => {
+    const fetchMock = respondWith(200, { ...ROW, active: false, name: undefined, email: undefined })
+
+    const saved = await setUserStatus(token, 'user_2abc', false)
+
+    const [url, init] = sent(fetchMock)
+    expect(url).toBe('/api/identity/users/user_2abc/status')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body as string)).toEqual({ active: false })
+    expect(saved.active).toBe(false)
+  })
+
+  it('never puts a crafted id into the status path', async () => {
+    const fetchMock = respondWith(200, ROW)
+
+    await expect(setUserStatus(token, 'user_2abc/../x', false)).rejects.toBeTruthy()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('never puts a crafted id into the path', async () => {

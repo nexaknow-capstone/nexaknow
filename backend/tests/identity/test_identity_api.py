@@ -28,6 +28,7 @@ def test_authenticated_manager_gets_employee_in_own_department(client, sign_in_a
         "role": "employee",
         "department": "finance",
         "job_title": None,
+        "active": True,
     }
 
 

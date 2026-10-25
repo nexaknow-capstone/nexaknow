@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 
 MAX_JOB_TITLE_LENGTH = 100
@@ -78,10 +79,18 @@ class User:
     role: Role
     department: str
     job_title: str | None = None
+    # set while the account is disabled (offboarding, docs/decisions/0023);
+    # a disabled user is refused on every request but keeps their record
+    # and audit history
+    disabled_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if normalize_job_title(self.job_title) != self.job_title:
             raise InvalidJobTitle("Job title must be normalized")
+
+    @property
+    def is_disabled(self) -> bool:
+        return self.disabled_at is not None
 
 
 # Super Admin manages any user; a Manager manages only Employees in their

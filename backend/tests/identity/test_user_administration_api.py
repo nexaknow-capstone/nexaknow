@@ -63,6 +63,7 @@ def test_super_admin_lists_users_from_postgresql(client, sign_in_as, migrated_en
     manager = next(u for u in body if u["id"] == "user_manager")
     assert manager == {
         "id": "user_manager", "role": "manager", "department": "finance", "job_title": None,
+        "active": True,
         "name": "Mainul Fahim", "email": "fahim@example.com",
     }
     assert next(u for u in body if u["id"] == "user_other")["name"] is None

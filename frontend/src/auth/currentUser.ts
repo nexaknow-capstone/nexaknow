@@ -22,6 +22,18 @@ export class UserNotProvisioned extends Error {
   }
 }
 
+/**
+ * A Super Admin has disabled this account (offboarding, docs/decisions/0023).
+ * The Clerk session may still be valid, but the backend refuses every request
+ * (403 "Account disabled"), so the app shows that instead of a broken shell.
+ */
+export class AccountDisabled extends Error {
+  constructor() {
+    super('Account disabled')
+    this.name = 'AccountDisabled'
+  }
+}
+
 /** GET /api/identity/me — mirrors CurrentUserResponse on the backend. */
 type CurrentUserResponse = {
   id: string
@@ -72,7 +84,11 @@ export async function fetchCurrentUser(
     cache: 'no-store',
   })
 
-  if (response.status === 403) throw new UserNotProvisioned()
+  if (response.status === 403) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null
+    if (body?.detail === 'Account disabled') throw new AccountDisabled()
+    throw new UserNotProvisioned()
+  }
   if (!response.ok) {
     throw new Error(`Could not load your profile (${response.status}).`)
   }

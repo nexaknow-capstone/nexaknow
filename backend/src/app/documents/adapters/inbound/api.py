@@ -57,7 +57,7 @@ from app.documents.infrastructure.dependencies import (
     get_document_repository,
     get_user_directory,
 )
-from app.identity.adapters.inbound.authentication import get_authenticated_user_id
+from app.identity.adapters.inbound.authentication import get_active_user_id
 from app.identity.application.actor_profile import ActorProfile, get_actor_profile
 from app.identity.application.get_current_user import UserNotProvisioned
 from app.identity.application.ports import UserRepository
@@ -149,7 +149,7 @@ def forbidden(detail: str) -> HTTPException:
 # the caller as Documents sees them: identity from the verified Clerk
 # session only, role and department from PostgreSQL. Fails closed with 403
 def get_principal(
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> Principal:
     try:

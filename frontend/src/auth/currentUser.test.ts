@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fetchCurrentUser, UserNotProvisioned } from './currentUser'
+import { AccountDisabled, fetchCurrentUser, UserNotProvisioned } from './currentUser'
 
 const identity = { name: 'Alex Chen', email: 'alex@nexaknow.demo' }
 const token = async () => 'session-token'
@@ -59,6 +59,16 @@ describe('fetchCurrentUser', () => {
 
   it('throws UserNotProvisioned on 403 rather than defaulting to employee', async () => {
     respondWith(403, { detail: 'User not provisioned' })
+    await expect(fetchCurrentUser(identity, token)).rejects.toBeInstanceOf(UserNotProvisioned)
+  })
+
+  it('throws AccountDisabled when the backend says the account is disabled', async () => {
+    respondWith(403, { detail: 'Account disabled' })
+    await expect(fetchCurrentUser(identity, token)).rejects.toBeInstanceOf(AccountDisabled)
+  })
+
+  it('treats a 403 without a readable body as not provisioned, never as signed in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ status: 403, ok: false, json: async () => { throw new Error('no body') } })))
     await expect(fetchCurrentUser(identity, token)).rejects.toBeInstanceOf(UserNotProvisioned)
   })
 

@@ -1,12 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from app.audit.application.ports import AuditLog
 from app.audit.infrastructure.dependencies import get_audit_log
-from app.identity.adapters.inbound.authentication import get_authenticated_user_id
+from app.identity.adapters.inbound.authentication import get_active_user_id
+from app.identity.application.account_status import OwnStatusChange, set_account_status
 from app.identity.application.authorize_user_management import UserManagementDenied
 from app.identity.application.change_user_access import (
     AccessChangeRefused,
@@ -51,6 +52,8 @@ class ManagedUserResponse(BaseModel):
     role: str
     department: str
     job_title: str | None
+    # false while the account is disabled (docs/decisions/0023)
+    active: bool
 
 
 # the target and the actor are not in the body: the target is in the path
@@ -80,7 +83,11 @@ class CurrentUserResponse(BaseModel):
 
 def to_response(user: User) -> ManagedUserResponse:
     return ManagedUserResponse(
-        id=user.id, role=user.role.value, department=user.department, job_title=user.job_title
+        id=user.id,
+        role=user.role.value,
+        department=user.department,
+        job_title=user.job_title,
+        active=not user.is_disabled,
     )
 
 
@@ -91,7 +98,7 @@ def to_response(user: User) -> ManagedUserResponse:
 @router.get("/me", response_model=CurrentUserResponse)
 def get_me(
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> CurrentUserResponse:
     response.headers["Cache-Control"] = "no-store"
@@ -113,7 +120,7 @@ def get_me(
 @router.get("/users/{target_id}", response_model=ManagedUserResponse)
 def get_user_for_management(
     target_id: str,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> ManagedUserResponse:
     try:
@@ -132,7 +139,7 @@ def get_user_for_management(
 def provision(
     body: ProvisionUserRequest,
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
     audit: Annotated[AuditLog, Depends(get_audit_log)],
     session: Annotated[Session, Depends(get_session)],
@@ -165,7 +172,7 @@ def put_job_title(
     target_id: str,
     body: JobTitleRequest,
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
     audit: Annotated[AuditLog, Depends(get_audit_log)],
     session: Annotated[Session, Depends(get_session)],
@@ -203,6 +210,7 @@ def to_listed_response(listed: ListedUser) -> ListedUserResponse:
         role=user.role.value,
         department=user.department,
         job_title=user.job_title,
+        active=not user.is_disabled,
         name=listed.contact.name,
         email=listed.contact.email,
     )
@@ -213,7 +221,7 @@ def to_listed_response(listed: ListedUser) -> ListedUserResponse:
 @router.get("/users", response_model=list[ListedUserResponse])
 def get_users(
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
     directory: Annotated[ContactDirectory, Depends(get_contact_directory)],
     audit: Annotated[AuditLog, Depends(get_audit_log)],
@@ -245,7 +253,7 @@ def put_access(
     target_id: str,
     body: AccessRequest,
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
     audit: Annotated[AuditLog, Depends(get_audit_log)],
     session: Annotated[Session, Depends(get_session)],
@@ -263,6 +271,42 @@ def put_access(
         # fixed messages from the domain, never input
         raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
     except AccessChangeRefused as refusal:
+        raise HTTPException(status_code=409, detail=str(refusal), headers=NO_STORE) from None
+
+    session.commit()
+    response.headers.update(NO_STORE)
+    return to_response(user)
+
+
+class StatusRequest(BaseModel):
+    # strict: "no" or 0 must not quietly disable an account
+    active: StrictBool
+
+
+# Super Admin only (docs/decisions/0023): offboarding disables an account,
+# and the same endpoint re-enables it. One transaction: the change and its
+# audit event commit together; a denial commits only its audit event. 409
+# for changing your own account
+@router.put("/users/{target_id}/status", response_model=ManagedUserResponse)
+def put_status(
+    target_id: str,
+    body: StatusRequest,
+    response: Response,
+    actor_id: Annotated[str, Depends(get_active_user_id)],
+    users: Annotated[UserRepository, Depends(get_user_repository)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+    session: Annotated[Session, Depends(get_session)],
+) -> ManagedUserResponse:
+    try:
+        user = set_account_status(users, audit, actor_id, target_id, body.active)
+    except UserManagementDenied:
+        session.commit()
+        raise HTTPException(
+            status_code=403, detail="User management not allowed", headers=NO_STORE
+        ) from None
+    except UserNotFound:
+        raise HTTPException(status_code=404, detail="User not found", headers=NO_STORE) from None
+    except OwnStatusChange as refusal:
         raise HTTPException(status_code=409, detail=str(refusal), headers=NO_STORE) from None
 
     session.commit()

@@ -29,13 +29,14 @@ def test_unknown_stored_role_is_rejected():
         record_to_user(record)
 
 
-def test_users_table_requires_every_column_except_the_job_title():
+def test_users_table_requires_every_column_except_the_job_title_and_disabled_at():
     table = UserRecord.__table__
 
     assert table.name == "users"
     assert [column.name for column in table.primary_key] == ["id"]
     assert {column.name: column.nullable for column in table.columns} == {
-        "id": False, "role": False, "department": False, "job_title": True
+        "id": False, "role": False, "department": False, "job_title": True,
+        "disabled_at": True,
     }
 
 

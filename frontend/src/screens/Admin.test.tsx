@@ -6,8 +6,8 @@ import { SUPER_ADMIN, renderSignedIn } from './testSupport'
 
 const ME = { id: 'user_admin', role: 'super_admin', department: 'it', job_title: 'CEO' }
 const USERS = [
-  { id: 'user_emp', role: 'employee', department: 'finance', job_title: null, name: 'Prashanna', email: 'p@example.com' },
-  { id: 'user_admin', role: 'super_admin', department: 'it', job_title: 'CEO', name: null, email: null },
+  { id: 'user_emp', role: 'employee', department: 'finance', job_title: null, active: true, name: 'Prashanna', email: 'p@example.com' },
+  { id: 'user_admin', role: 'super_admin', department: 'it', job_title: 'CEO', active: true, name: null, email: null },
 ]
 
 function json(status: number, body: unknown) {
@@ -65,7 +65,7 @@ describe('Users screen', () => {
     const fetchMock = backend({
       ...listing,
       'PUT /api/identity/users/user_emp/access': () =>
-        json(200, { id: 'user_emp', role: 'manager', department: 'finance', job_title: null }),
+        json(200, { id: 'user_emp', role: 'manager', department: 'finance', job_title: null, active: true }),
     })
     renderSignedIn(<Admin />, { user: SUPER_ADMIN })
 
@@ -116,7 +116,7 @@ describe('Users screen', () => {
   it('adds a user through provisioning and reloads the list', async () => {
     const fetchMock = backend({
       ...listing,
-      'POST /api/identity/users': () => json(201, { id: 'user_2new', role: 'employee', department: 'hr', job_title: null }),
+      'POST /api/identity/users': () => json(201, { id: 'user_2new', role: 'employee', department: 'hr', job_title: null, active: true }),
     })
     renderSignedIn(<Admin />, { user: SUPER_ADMIN })
     await screen.findByText('Prashanna')
@@ -133,5 +133,88 @@ describe('Users screen', () => {
       const lists = (fetchMock.mock.calls as unknown as [string, RequestInit][]).filter(([u]) => u === '/api/identity/users')
       expect(lists.length).toBeGreaterThanOrEqual(3) // initial list, the POST, the reload
     })
+  })
+
+  // offboarding (docs/decisions/0023)
+
+  it('disables an account only after confirmation and shows it as disabled', async () => {
+    const fetchMock = backend({
+      ...listing,
+      'PUT /api/identity/users/user_emp/status': () =>
+        json(200, { id: 'user_emp', role: 'employee', department: 'finance', job_title: null, active: false }),
+    })
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+    await screen.findByText('Prashanna')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable account' }))
+    const puts = () => (fetchMock.mock.calls as unknown as [string, RequestInit][]).filter(([, i]) => i.method === 'PUT')
+    // nothing is sent until the Super Admin confirms
+    expect(puts()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disable' }))
+
+    expect(await screen.findByText('Disabled')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Re-enable account' })).toBeInTheDocument()
+    expect(JSON.parse(puts()[0][1].body as string)).toEqual({ active: false })
+  })
+
+  it('cancelling the confirmation sends nothing', async () => {
+    const fetchMock = backend(listing)
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+    await screen.findByText('Prashanna')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.getByRole('button', { name: 'Disable account' })).toBeInTheDocument()
+    expect((fetchMock.mock.calls as unknown as [string, RequestInit][]).some(([, i]) => i.method === 'PUT')).toBe(false)
+  })
+
+  it('re-enables a disabled account', async () => {
+    const fetchMock = backend({
+      ...listing,
+      'GET /api/identity/users': () => json(200, [{ ...USERS[0], active: false }, USERS[1]]),
+      'PUT /api/identity/users/user_emp/status': () =>
+        json(200, { id: 'user_emp', role: 'employee', department: 'finance', job_title: null, active: true }),
+    })
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-enable account' }))
+
+    expect(await screen.findByRole('button', { name: 'Disable account' })).toBeInTheDocument()
+    expect(screen.queryByText('Disabled')).not.toBeInTheDocument()
+    const put = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([, i]) => i.method === 'PUT')!
+    expect(JSON.parse(put[1].body as string)).toEqual({ active: true })
+  })
+
+  it('offers no way to disable your own account', async () => {
+    backend(listing)
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+    await screen.findByText('Prashanna')
+
+    // one row is someone else, one is the signed-in Super Admin
+    expect(screen.getAllByRole('button', { name: 'Disable account' })).toHaveLength(1)
+  })
+
+  it('shows the backend refusal when disabling fails', async () => {
+    backend({
+      ...listing,
+      'PUT /api/identity/users/user_emp/status': () => json(403, { detail: 'User management not allowed' }),
+    })
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+    await screen.findByText('Prashanna')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disable' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only a Super Admin can manage users.')
+    expect(screen.queryByText('Disabled')).not.toBeInTheDocument()
+  })
+
+  it('rejects a listing without a boolean status', async () => {
+    backend({ ...listing, 'GET /api/identity/users': () => json(200, [{ ...USERS[0], active: 'yes' }]) })
+
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load users')
   })
 })
