@@ -105,10 +105,63 @@ export function apiPostJson(
   return send(path, getToken, { method: 'POST', body: JSON.stringify(body) }, true)
 }
 
+/** DELETE with a JSON body (for example a required reason). */
+export function apiDeleteJson(
+  path: string,
+  body: unknown,
+  getToken: () => Promise<string | null>
+): Promise<unknown> {
+  return send(path, getToken, { method: 'DELETE', body: JSON.stringify(body) }, true)
+}
+
+/**
+ * GET a file as the signed-in user (a document download). The token is sent
+ * in the Authorization header, never in a URL, so it cannot leak through
+ * links or history. Returns the bytes and the server's content type.
+ */
+export async function apiGetBlob(
+  path: string,
+  getToken: () => Promise<string | null>
+): Promise<Blob> {
+  const response = await authorizedFetch(path, getToken, { method: 'GET' }, '*/*')
+  if (!response.ok) {
+    throw new ApiError('http', response.status, `Request failed (${response.status}).`)
+  }
+  return await response.blob()
+}
+
+async function authorizedFetch(
+  path: string,
+  getToken: () => Promise<string | null>,
+  init: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: FormData | string },
+  accept: string
+): Promise<Response> {
+  if (!path.startsWith('/')) {
+    throw new Error(`API paths start with "/": ${path}`)
+  }
+  const token = await getToken()
+  if (!token) {
+    throw new ApiError('no-token', null, 'You are not signed in.')
+  }
+  try {
+    return await fetch(`/api${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: accept,
+        ...(typeof init.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      cache: 'no-store',
+    })
+  } catch {
+    throw new ApiError('network', null, 'Could not reach the server.')
+  }
+}
+
 async function send(
   path: string,
   getToken: () => Promise<string | null>,
-  init: { method: 'GET' | 'POST' | 'PUT'; body?: FormData | string },
+  init: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: FormData | string },
   readErrorDetail: boolean
 ): Promise<unknown> {
   if (!path.startsWith('/')) {

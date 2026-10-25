@@ -4,9 +4,12 @@ from enum import Enum
 from uuid import UUID
 
 
+# failed: an attempted operation that could not complete, such as a purge
+# that will be retried (docs/decisions/0020)
 class AuditOutcome(Enum):
     SUCCESS = "success"
     DENIED = "denied"
+    FAILED = "failed"
 
 
 # an immutable record of who did what, to what, when, and with what result;

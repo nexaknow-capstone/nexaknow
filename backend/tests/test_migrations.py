@@ -12,6 +12,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.documents.adapters.outbound.persistence.models import (
+    DeletionRequestRecord,
     DocumentAccessRuleRecord,
     DocumentRecord,
 )
@@ -35,10 +36,12 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0004"]
+    assert script.get_heads() == ["0005"]
 
 
-@pytest.mark.parametrize("model", [AuditEventRecord, DocumentRecord, DocumentAccessRuleRecord])
+@pytest.mark.parametrize(
+    "model", [AuditEventRecord, DocumentAccessRuleRecord, DeletionRequestRecord]
+)
 def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     sql = offline_sql(monkeypatch, "upgrade", "head")
     expected = CreateTable(model.__table__).compile(dialect=postgresql.dialect())
@@ -60,6 +63,47 @@ def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
         "id", "role", "department", "job_title"
     ]
     assert str(UserRecord.__table__.c.job_title.type) == "VARCHAR(100)"
+
+
+DELETION_COLUMNS = [
+    "deleted_at", "deleted_by", "deletion_source", "delete_reason", "purge_after",
+    "purge_state", "purge_requested_at", "purge_requested_by", "purge_reason",
+    "purge_started_at", "purge_attempts", "last_purge_attempt_at", "last_purge_error",
+]
+
+
+# documents is created in 0003 and gains its deletion columns in 0005;
+# together they must give exactly the columns of DocumentRecord
+def test_upgrade_builds_the_documents_table_as_its_model(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+
+    assert "CREATE TABLE documents (" in sql
+    for column in DELETION_COLUMNS:
+        assert f"ALTER TABLE documents ADD COLUMN {column} " in sql
+    assert [c.name for c in DocumentRecord.__table__.columns] == [
+        "id", "filename", "content_type", "size_bytes", "sha256", "storage_key",
+        "owning_department", "uploaded_by", "uploaded_at", "status", "reviewed_by",
+        "reviewed_at", *DELETION_COLUMNS,
+    ]
+
+
+def test_upgrade_to_0005_only_adds(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0004:0005")
+
+    assert "DROP" not in sql
+    assert "UPDATE documents" not in sql
+    assert "CREATE TABLE document_deletion_requests" in sql
+    assert "CREATE UNIQUE INDEX ux_deletion_requests_one_pending" in sql
+    assert "WHERE status = 'pending'" in sql
+
+
+def test_downgrade_of_0005_removes_only_the_deletion_lifecycle(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0005:0004")
+
+    assert "DROP TABLE document_deletion_requests" in sql
+    for column in DELETION_COLUMNS:
+        assert f"ALTER TABLE documents DROP COLUMN {column}" in sql
+    assert "DROP TABLE documents" not in sql
 
 
 def test_upgrade_to_0004_only_adds_the_job_title_column(monkeypatch):
@@ -129,14 +173,21 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
     }
 
     documents = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("documents")}
-    optional = {"reviewed_by", "reviewed_at"}
+    # every deletion column is optional except the attempt counter
+    optional = {"reviewed_by", "reviewed_at", *DELETION_COLUMNS} - {"purge_attempts"}
     assert documents == {
         name: name in optional
         for name in (
             "id", "filename", "content_type", "size_bytes", "sha256", "storage_key",
             "owning_department", "uploaded_by", "uploaded_at", "status",
-            "reviewed_by", "reviewed_at",
+            "reviewed_by", "reviewed_at", *DELETION_COLUMNS,
         )
+    }
+    requests = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("document_deletion_requests")}
+    assert requests == {
+        "id": False, "document_id": False, "requested_by": False, "requested_at": False,
+        "reason": False, "status": False, "resolution": True, "decided_by": True,
+        "decided_at": True,
     }
     rules = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("document_access_rules")}
     assert rules == dict.fromkeys(
@@ -144,5 +195,7 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
     )
 
     command.downgrade(alembic_config(), "base")
-    for table in ("users", "audit_events", "documents", "document_access_rules"):
+    for table in (
+        "users", "audit_events", "documents", "document_access_rules", "document_deletion_requests"
+    ):
         assert not inspect(engine).has_table(table)

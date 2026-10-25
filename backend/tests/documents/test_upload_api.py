@@ -28,7 +28,7 @@ PDF = b"%PDF-1.7 synthetic NexaKnow test document"
 FINANCE = {"effect": "allow", "subject_type": "department", "subject_value": "finance"}
 RESPONSE_FIELDS = {
     "id", "filename", "content_type", "size_bytes", "owning_department",
-    "uploaded_by", "uploaded_at", "status", "reviewed_by", "reviewed_at",
+    "uploaded_by", "uploaded_at", "status", "reviewed_by", "reviewed_at", "deletion_request",
 }
 
 

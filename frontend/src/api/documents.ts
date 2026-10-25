@@ -22,6 +22,15 @@ export type DocumentSummary = {
   status: DocumentStatus
   reviewedBy: string | null
   reviewedAt: string | null
+  /** A pending Manager deletion request; present only for Super Admins and
+   *  the Manager who asked (docs/decisions/0020). */
+  deletionRequest?: PendingDeletionRequest
+}
+
+export type PendingDeletionRequest = {
+  id: string
+  requestedAt: string
+  mine: boolean
 }
 
 const STATUSES: readonly string[] = ['pending_approval', 'approved', 'rejected']
@@ -112,7 +121,7 @@ export async function reviewDocument(
 
 // apiGet returns `unknown`: every field is checked before it is used, and
 // only the known fields are copied, so anything unexpected is left behind
-function toDocumentSummary(item: unknown): DocumentSummary {
+export function toDocumentSummary(item: unknown): DocumentSummary {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) throw malformed()
   const raw = item as Record<string, unknown>
 
@@ -136,7 +145,29 @@ function toDocumentSummary(item: unknown): DocumentSummary {
     status: status as DocumentStatus,
     reviewedBy: raw.reviewed_by === null ? null : text(raw.reviewed_by),
     reviewedAt: raw.reviewed_at === null ? null : timestamp(raw.reviewed_at),
+    ...pendingRequest(raw.deletion_request),
   }
+}
+
+function pendingRequest(value: unknown): { deletionRequest?: PendingDeletionRequest } {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) throw malformed()
+  const raw = value as Record<string, unknown>
+  const id = text(raw.id)
+  if (!UUID.test(id) || typeof raw.mine !== 'boolean') throw malformed()
+  return { deletionRequest: { id, requestedAt: timestamp(raw.requested_at), mine: raw.mine } }
+}
+
+export function documentText(value: unknown): string {
+  return text(value)
+}
+
+export function documentTimestamp(value: unknown): string {
+  return timestamp(value)
+}
+
+export function isDocumentId(value: string): boolean {
+  return UUID.test(value)
 }
 
 function text(value: unknown): string {

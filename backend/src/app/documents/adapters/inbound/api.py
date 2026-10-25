@@ -18,6 +18,7 @@ from app.documents.application.file_validation import (
 )
 from app.documents.application.list_documents import list_documents
 from app.documents.application.ports import (
+    DeletionRequestRepository,
     DocumentRepository,
     ScanVerdict,
     UserDirectory,
@@ -52,6 +53,7 @@ from app.documents.infrastructure.config import DocumentConfigurationError
 from app.documents.infrastructure.dependencies import (
     UploadServices,
     build_upload_services,
+    get_deletion_request_repository,
     get_document_repository,
     get_user_directory,
 )
@@ -75,6 +77,15 @@ TrimmedText = Annotated[
 ]
 
 
+# a pending Manager deletion request on a listed document, shown only to
+# Super Admins and to the Manager who asked (docs/decisions/0020). The
+# reason is not part of the listing
+class PendingRequestResponse(BaseModel):
+    id: UUID
+    requested_at: datetime
+    mine: bool
+
+
 # listing fields only: storage_key and sha256 are internal storage details,
 # and access rules stay out because a rule can name a specific user
 class DocumentResponse(BaseModel):
@@ -88,6 +99,7 @@ class DocumentResponse(BaseModel):
     status: str
     reviewed_by: str | None
     reviewed_at: datetime | None
+    deletion_request: PendingRequestResponse | None = None
 
 
 def to_response(document: Document) -> DocumentResponse:
@@ -264,9 +276,21 @@ def get_documents(
     response: Response,
     principal: Annotated[Principal, Depends(get_principal)],
     documents: Annotated[DocumentRepository, Depends(get_document_repository)],
+    requests: Annotated[DeletionRequestRepository, Depends(get_deletion_request_repository)],
 ) -> list[DocumentResponse]:
     response.headers.update(NO_STORE)
-    return [to_response(document) for document in list_documents(documents, principal)]
+    listed = [to_response(document) for document in list_documents(documents, principal)]
+    if principal.role is ActorRole.EMPLOYEE:
+        return listed
+    pending = {r.document_id: r for r in requests.list_pending()}
+    for row in listed:
+        request = pending.get(row.id)
+        mine = request is not None and request.requested_by == principal.user_id
+        if request and (principal.role is ActorRole.SUPER_ADMIN or mine):
+            row.deletion_request = PendingRequestResponse(
+                id=request.id, requested_at=request.requested_at, mine=mine
+            )
+    return listed
 
 
 # upload (docs/decisions/0013). The uploader comes only from the verified

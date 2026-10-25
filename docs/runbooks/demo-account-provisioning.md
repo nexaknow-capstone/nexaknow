@@ -94,3 +94,21 @@ To replace the proposed rules on approval, call
 `POST /documents/{document_id}/approve` from `/docs` with a body such as
 `{"access_rules": [{"effect": "allow", "subject_type": "department",
 "subject_value": "finance"}]}`; the screen does not offer this yet.
+
+## 7. Try deletion (synthetic documents only)
+
+1. As the Manager, open a finance document and choose **Request deletion**
+   with a reason. It stays visible and shows "Deletion requested".
+2. As the Super Admin, open **Deletion requests and deleted documents** on
+   the Documents screen: approve or reject the request, or open any document
+   and choose **Delete document** with a reason. Employees no longer see it,
+   and its download returns 404.
+3. Under **Deleted documents**, **Restore** brings it back with the same
+   status and access rules, until the permanent deletion starts.
+4. **Delete permanently now** (with a reason) reports success only after the
+   backend verified the file and record are gone. It needs
+   `DOCUMENT_PURGE_LEDGER_DIR` set; without it the purge is shown as failed
+   and retried. Every step appears in the **Audit log**.
+5. After restoring any database backup, run
+   `python -m app.documents.infrastructure.reapply_purge_ledger --ledger-dir <folder>`
+   (dry run), then with `--apply`, before starting the backend.

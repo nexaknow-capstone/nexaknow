@@ -9,6 +9,9 @@ import {
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
 import { UploadForm } from '../components/UploadForm'
+import { DocumentLifecycleActions } from '../components/DocumentLifecycleActions'
+import { DeletionAdmin } from '../components/DeletionAdmin'
+import { MyDeletionRequests } from '../components/MyDeletionRequests'
 import {
   STATUS_LABELS,
   describeLoadError,
@@ -55,6 +58,9 @@ export function Documents() {
   const [confirmReject, setConfirmReject] = useState(false)
   const [reviewError, setReviewError] = useState<LoadProblem | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  // the deletion panels load only when opened, so the list stays fast
+  const [showDeletions, setShowDeletions] = useState(false)
+  const isManager = user?.role === 'manager'
 
   useEffect(() => {
     let cancelled = false
@@ -180,6 +186,9 @@ export function Documents() {
                   <td className="py-2 pr-4 text-muted">{d.owningDepartment}</td>
                   <td className={`py-2 pr-4 ${STATUS_STYLES[d.status]}`}>
                     {STATUS_LABELS[d.status]}
+                    {d.deletionRequest && (
+                      <span className="ml-2 text-xs font-semibold text-warn">Deletion requested</span>
+                    )}
                     {isSuperAdmin && d.status === 'pending_approval' && (
                       <button
                         type="button"
@@ -199,6 +208,25 @@ export function Documents() {
           </table>
         )}
       </div>
+
+      {(isSuperAdmin || isManager) && (
+        <div>
+          <Button variant="secondary" onClick={() => setShowDeletions((open) => !open)}>
+            {showDeletions
+              ? 'Hide deletions'
+              : isSuperAdmin ? 'Deletion requests and deleted documents' : 'My deletion requests'}
+          </Button>
+          {showDeletions && (
+            <div className="mt-3">
+              {isSuperAdmin ? (
+                <DeletionAdmin onChanged={() => setAttempt((n) => n + 1)} />
+              ) : (
+                <MyDeletionRequests refresh={attempt} />
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {selected && (
         <div
@@ -267,6 +295,15 @@ export function Documents() {
                 )}
               </section>
             )}
+
+            <DocumentLifecycleActions
+              document={selected}
+              onChanged={(message) => {
+                setSelected(null)
+                setNotice({ kind: 'done', message })
+                setAttempt((n) => n + 1)
+              }}
+            />
 
             <button
               type="button"

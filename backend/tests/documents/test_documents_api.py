@@ -40,6 +40,7 @@ LISTING_FIELDS = {
     "status",
     "reviewed_by",
     "reviewed_at",
+    "deletion_request",
 }
 
 

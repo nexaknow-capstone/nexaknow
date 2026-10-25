@@ -143,3 +143,45 @@ export function describeReviewError(error: unknown): ReviewProblem {
   }
   return { message: 'The review could not be completed. Check the documents list before trying again.', action: null, reload: true }
 }
+
+// the backend's fixed deletion messages, translated (docs/decisions/0020)
+const DELETION_DETAILS: Record<string, string> = {
+  'A reason is required': 'Enter a reason.',
+  'The reason is too long': 'Keep the reason under 500 characters.',
+  'Deletion already requested': 'Deletion has already been requested for this document.',
+  'The request or document is no longer in that state': 'This was already changed by someone else. The list has been refreshed.',
+  'The purge is already in progress': 'Permanent deletion is already in progress.',
+  'Too many deletion requests. Try again later.': 'You have made several requests in a short time. Try again in a few minutes.',
+  'Document storage is not available': 'Document storage is not available right now.',
+  'The stored file is missing': 'The stored file is missing. Contact a Super Admin.',
+}
+
+/** Safe text for a failed download, deletion, request, restore or purge. */
+export function describeDeletionError(error: unknown, fallback: string): LoadProblem {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return { message: 'Your session has expired. Sign in again.', action: 'sign-in' }
+    }
+    if (error.kind === 'network') return { message: 'Could not reach the server.', action: null }
+    if (error.status === 403) return { message: 'You are not allowed to do this.', action: null }
+    if (error.status === 404) return { message: 'This document is no longer available.', action: null }
+    if (error.detail && DELETION_DETAILS[error.detail]) return { message: DELETION_DETAILS[error.detail], action: null }
+    if (error.status === 429) return { message: DELETION_DETAILS['Too many deletion requests. Try again later.'], action: null }
+  }
+  return { message: fallback, action: null }
+}
+
+/** What a purge error code means, without internal details. */
+export const PURGE_ERROR_LABELS: Record<string, string> = {
+  storage_unavailable: 'Storage was not reachable',
+  verification_failed: 'The file could not be confirmed as deleted',
+  ledger_unavailable: 'The purge record could not be written',
+  database_error: 'The database was not reachable',
+}
+
+export function formatDateTime(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('en-AU', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}

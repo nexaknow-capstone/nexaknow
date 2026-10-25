@@ -123,7 +123,7 @@ def test_at_most_200_events_by_default_and_fewer_on_request(client, sign_in_as, 
     [
         {"limit": 201},
         {"limit": 0},
-        {"outcome": "failed"},
+        {"outcome": "maybe"},
         {"action": "Document.Approve"},
         {"action": "document approve"},
         {"action": "a" * 65},

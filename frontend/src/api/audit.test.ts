@@ -70,7 +70,7 @@ describe('listAuditEvents', () => {
   it.each([
     ['a body that is not a list', { events: [] }],
     ['more than 200 events', Array(201).fill(stored)],
-    ['an outcome the backend does not have', [{ ...stored, outcome: 'failed' }]],
+    ['an outcome the backend does not have', [{ ...stored, outcome: 'maybe' }]],
     ['an unparseable time', [{ ...stored, occurred_at: 'yesterday' }]],
     ['a malformed id', [{ ...stored, id: 'a1' }]],
     ['a missing actor', [{ ...stored, actor_id: '' }]],

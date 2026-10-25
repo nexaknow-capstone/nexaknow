@@ -1,6 +1,6 @@
 import { ApiError, apiGet } from './http'
 
-export type AuditOutcome = 'success' | 'denied'
+export type AuditOutcome = 'success' | 'denied' | 'failed'
 
 /**
  * One audit event as GET /audit/events returns it (docs/decisions/0019):
@@ -29,7 +29,7 @@ export const MAX_AUDIT_EVENTS = 200
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ACTION = /^[a-z_]+(\.[a-z_]+)*$/
-const OUTCOMES: readonly string[] = ['success', 'denied']
+const OUTCOMES: readonly string[] = ['success', 'denied', 'failed']
 
 /**
  * The newest audit events, optionally filtered. Super Admin only: anyone

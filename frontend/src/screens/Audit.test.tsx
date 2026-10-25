@@ -62,16 +62,27 @@ describe('Audit screen', () => {
     await screen.findAllByRole('row')
 
     expect(screen.queryByText(/Alex Chen|Sam Okafor|Priya Nair|@nexaknow/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Role at time|Failed/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Role at time/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /View/ })).not.toBeInTheDocument()
   })
 
   it('shows an action it has no label for by its stored name', async () => {
-    respondWith({ status: 200, body: [stored({ action: 'document.delete' })] })
+    respondWith({ status: 200, body: [stored({ action: 'document.archive' })] })
 
     renderSignedIn(<Audit />, { user: SUPER_ADMIN })
 
-    expect(await screen.findByText('document.delete')).toBeInTheDocument()
+    expect(await screen.findByText('document.archive')).toBeInTheDocument()
+  })
+
+  // a purge that will be retried is recorded as failed (docs/decisions/0020)
+  it('shows failed outcomes', async () => {
+    respondWith({ status: 200, body: [stored({ action: 'document.purge', outcome: 'failed' })] })
+
+    renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+
+    const row = (await screen.findAllByRole('row'))[1]
+    expect(within(row).getByText('Failed')).toBeInTheDocument()
+    expect(within(row).getByText('Document permanently deleted')).toBeInTheDocument()
   })
 
   it('asks the backend again when a filter changes', async () => {
@@ -103,7 +114,7 @@ describe('Audit screen', () => {
     renderSignedIn(<Audit />, { user: SUPER_ADMIN })
 
     const options = within(screen.getByLabelText('Outcome')).getAllByRole('option')
-    expect(options.map((o) => o.textContent)).toEqual(['All outcomes', 'Success', 'Denied'])
+    expect(options.map((o) => o.textContent)).toEqual(['All outcomes', 'Success', 'Denied', 'Failed'])
   })
 
   it('says when nothing has been recorded, and when filters match nothing', async () => {
@@ -158,7 +169,7 @@ describe('Audit screen', () => {
   })
 
   it('shows an error for a malformed response rather than partial data', async () => {
-    respondWith({ status: 200, body: [stored(), stored({ outcome: 'failed' })] })
+    respondWith({ status: 200, body: [stored(), stored({ outcome: 'maybe' })] })
 
     renderSignedIn(<Audit />, { user: SUPER_ADMIN })
 

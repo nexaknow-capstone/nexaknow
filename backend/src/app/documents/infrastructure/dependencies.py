@@ -7,21 +7,26 @@ from sqlalchemy.orm import Session
 from app.documents.adapters.outbound.directory.identity_user_directory import (
     IdentityUserDirectory,
 )
+from app.documents.adapters.outbound.ledger.local_ledger import LocalPurgeLedger, NoPurgeLedger
 from app.documents.adapters.outbound.persistence.document_repository import (
+    SqlAlchemyDeletionRequestRepository,
     SqlAlchemyDocumentRepository,
 )
 from app.documents.adapters.outbound.scanning.clamav_scanner import ClamAvScanner
 from app.documents.adapters.outbound.storage.local_storage import LocalDocumentStorage
 from app.documents.application.ports import (
+    DeletionRequestRepository,
     DocumentRepository,
     DocumentStorage,
     MalwareScanner,
+    PurgeLedger,
     UserDirectory,
 )
 from app.documents.infrastructure.config import (
     get_clamav_settings,
     get_document_storage_dir,
     get_max_upload_bytes,
+    get_purge_ledger_dir,
 )
 from app.identity.application.ports import UserRepository
 from app.identity.infrastructure.dependencies import get_user_repository
@@ -60,3 +65,21 @@ def build_upload_services() -> UploadServices:
         scanner=ClamAvScanner(clamav.host, clamav.port, clamav.timeout_seconds),
         max_bytes=get_max_upload_bytes(),
     )
+
+
+def get_deletion_request_repository(
+    session: Annotated[Session, Depends(get_session)],
+) -> DeletionRequestRepository:
+    return SqlAlchemyDeletionRequestRepository(session)
+
+
+# the stored originals, for downloads and purges; raises
+# DocumentConfigurationError when DOCUMENT_STORAGE_DIR is missing
+def build_document_storage() -> DocumentStorage:
+    return LocalDocumentStorage(get_document_storage_dir())
+
+
+# no ledger folder: every purge fails closed (ledger_unavailable)
+def build_purge_ledger() -> PurgeLedger:
+    folder = get_purge_ledger_dir()
+    return LocalPurgeLedger(folder) if folder else NoPurgeLedger()

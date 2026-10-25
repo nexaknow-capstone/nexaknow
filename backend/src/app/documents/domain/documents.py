@@ -1,6 +1,6 @@
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from uuid import UUID
 
@@ -9,6 +9,13 @@ from app.documents.domain.access_policy import (
     ActorRole,
     Principal,
     can_view,
+)
+from app.documents.domain.deletion import (
+    Deletion,
+    DeletionNotAllowed,
+    DeletionSource,
+    InvalidDeletionTransition,
+    check_reason,
 )
 
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
@@ -64,6 +71,12 @@ class Document:
     access_rules: tuple[AccessRule, ...]
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
+    # None while the document is active (docs/decisions/0020)
+    deletion: Deletion | None = None
+
+    @property
+    def is_deleted(self) -> bool:
+        return self.deletion is not None
 
     def __post_init__(self) -> None:
         if not self.owning_department or not self.uploaded_by:
@@ -98,8 +111,57 @@ class Document:
 
     def _check_reviewable_by(self, reviewer: Principal) -> None:
         check_reviewer(reviewer)
-        if self.status is not DocumentStatus.PENDING_APPROVAL:
+        if self.is_deleted or self.status is not DocumentStatus.PENDING_APPROVAL:
             raise InvalidDocumentTransition(self.status.value)
+
+    # Super Admin only, in any approval status (0020). Nothing else changes,
+    # so a restore returns the same status, review data and access rules.
+    # purge_after is fixed now; a later retention change does not move it
+    def soft_delete(
+        self,
+        actor: Principal,
+        now: datetime,
+        retention: timedelta,
+        source: DeletionSource,
+        reason: str | None,
+    ) -> "Document":
+        check_deleter(actor)
+        if self.is_deleted:
+            raise InvalidDeletionTransition("already deleted")
+        clean = check_reason(reason) if source is DeletionSource.DIRECT else None
+        return replace(self, deletion=Deletion(
+            deleted_at=now, deleted_by=actor.user_id, source=source, reason=clean,
+            purge_after=now + retention,
+        ))
+
+    # only before the irreversible purge phase; also cancels an early purge
+    # that has not started (0020, approved 32)
+    def restore(self, actor: Principal) -> "Document":
+        check_deleter(actor)
+        if self.deletion is None:
+            raise InvalidDeletionTransition("not deleted")
+        if not self.deletion.restorable:
+            raise InvalidDeletionTransition("purge in progress")
+        return replace(self, deletion=None)
+
+    # early permanent deletion, only of an already soft-deleted document,
+    # with a reason (0020, approved 6 and 31)
+    def request_early_purge(self, actor: Principal, now: datetime, reason: str) -> "Document":
+        check_deleter(actor)
+        if self.deletion is None:
+            raise InvalidDeletionTransition("not deleted")
+        if not self.deletion.restorable or self.deletion.purge_requested_at is not None:
+            raise InvalidDeletionTransition("purge already ordered or in progress")
+        return replace(self, deletion=replace(
+            self.deletion, purge_requested_at=now, purge_requested_by=actor.user_id,
+            purge_reason=check_reason(reason),
+        ))
+
+
+# only Super Admin deletes, restores and purges (0020)
+def check_deleter(actor: Principal) -> None:
+    if actor.role is not ActorRole.SUPER_ADMIN:
+        raise DeletionNotAllowed(actor.user_id)
 
 
 # only Super Admin reviews; callers check this before looking a document up,
@@ -113,6 +175,10 @@ def check_reviewer(reviewer: Principal) -> None:
 # rejected documents only by the Manager who uploaded them; approved
 # documents by whoever the access policy allows, uploader included
 def is_listed_for(document: Document, principal: Principal) -> bool:
+    # soft-deleted documents leave every normal listing at once, for every
+    # role (0020); Super Admins see them only in the deleted view
+    if document.is_deleted:
+        return False
     if principal.role is ActorRole.SUPER_ADMIN:
         return True
     if document.status is DocumentStatus.APPROVED:

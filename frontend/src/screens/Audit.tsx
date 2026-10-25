@@ -22,11 +22,25 @@ const ACTION_LABELS: Record<string, string> = {
   'document.upload_blocked': 'Upload blocked by malware scan',
   'document.scan_failed': 'Upload not scanned',
   'audit.read': 'Audit log read',
+  'user.list': 'User list viewed',
+  'user.access_change': 'Role or department changed',
+  'user.id_correction_from': 'User id corrected (old id)',
+  'user.id_correction_to': 'User id corrected (new id)',
+  'document.download': 'Document downloaded',
+  'document.delete': 'Document deleted',
+  'document.restore': 'Document restored',
+  'document.request_deletion': 'Deletion requested',
+  'document.cancel_deletion_request': 'Deletion request cancelled',
+  'document.reject_deletion_request': 'Deletion request rejected',
+  'document.approve_deletion_request': 'Deletion request approved',
+  'document.request_purge': 'Permanent deletion ordered',
+  'document.purge': 'Document permanently deleted',
 }
 
 const OUTCOME_LABELS: Record<AuditOutcome, string> = {
   success: 'Success',
   denied: 'Denied',
+  failed: 'Failed',
 }
 
 type Load =
@@ -113,6 +127,7 @@ export function Audit() {
             <option value="">All outcomes</option>
             <option value="success">Success</option>
             <option value="denied">Denied</option>
+            <option value="failed">Failed</option>
           </select>
         </div>
         <div className="flex flex-col gap-1">
@@ -193,6 +208,8 @@ export function Audit() {
                     <td className="py-2 pr-4">
                       {e.outcome === 'denied' ? (
                         <span className="font-semibold text-deny">{OUTCOME_LABELS.denied}</span>
+                      ) : e.outcome === 'failed' ? (
+                        <span className="font-semibold text-warn">{OUTCOME_LABELS.failed}</span>
                       ) : (
                         <span className="text-muted">{OUTCOME_LABELS.success}</span>
                       )}
