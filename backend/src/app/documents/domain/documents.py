@@ -186,6 +186,19 @@ def is_listed_for(document: Document, principal: Principal) -> bool:
     return principal.role is ActorRole.MANAGER and document.uploaded_by == principal.user_id
 
 
+# whose Copilot answers may draw on a document (docs/decisions/0027), kept
+# apart from listing and management on purpose. Only approved, not deleted
+# documents, for every role. The Super Admin (the CEO) may draw on all of
+# them, whatever their access rules, explicit denies included; everyone else
+# only on what the access policy allows
+def is_retrievable_for(document: Document, principal: Principal) -> bool:
+    if document.is_deleted or document.status is not DocumentStatus.APPROVED:
+        return False
+    if principal.role is ActorRole.SUPER_ADMIN:
+        return True
+    return can_view(document.access_rules, principal)
+
+
 # only Super Admins and Managers upload; Managers only into their own
 # department. Checked before any file is read, scanned or stored
 def check_upload_allowed(uploader: Principal, owning_department: str) -> None:
