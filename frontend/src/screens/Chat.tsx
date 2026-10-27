@@ -8,6 +8,7 @@ import {
   deleteConversation,
   listConversations,
   openConversation,
+  type AnswerMode,
   type ConversationSummary,
   type HistoryMessage,
 } from '../api/copilot'
@@ -20,7 +21,7 @@ type Source = { number: number; documentId: string; filename: string; location: 
 
 type Message =
   | { role: 'user'; text: string }
-  | { role: 'assistant'; text: string; grounded: boolean; sources: Source[] }
+  | { role: 'assistant'; text: string; grounded: boolean; sources: Source[]; mode: AnswerMode }
   | { role: 'hidden' }
   | { role: 'error'; text: string; signIn: boolean }
 
@@ -57,13 +58,15 @@ function describe(error: unknown): { text: string; signIn: boolean } {
 function fromHistory(message: HistoryMessage): Message {
   if (message.speaker === 'user') return { role: 'user', text: message.text }
   if (message.hidden) return { role: 'hidden' }
-  return { role: 'assistant', text: message.text, grounded: message.grounded, sources: message.sources }
+  return { role: 'assistant', text: message.text, grounded: message.grounded, sources: message.sources, mode: message.mode }
 }
 
 /**
- * The Copilot (docs/decisions/0022, 0024). Questions go to the backend,
- * which answers only from the documents this person may see and cites them;
- * when the evidence is not enough it says so instead of guessing.
+ * The Copilot (docs/decisions/0022, 0024, 0026). Questions go to the
+ * backend, which answers questions about the organization only from the
+ * documents this person may see and cites them; when the evidence is not
+ * enough it says so instead of guessing. Greetings and general questions get
+ * a general answer, labelled as not coming from the documents.
  * Conversations are kept per person and can be reopened, continued and
  * deleted; an earlier answer whose source this person can no longer see is
  * shown as hidden. Nothing here decides access, and no answer or source is
@@ -106,7 +109,7 @@ export function Chat() {
     try {
       const answer = await askCopilot(getToken, question, conversationId)
       setConversationId(answer.conversationId)
-      setMessages((m) => [...m, { role: 'assistant', text: answer.text, grounded: answer.grounded, sources: answer.sources }])
+      setMessages((m) => [...m, { role: 'assistant', text: answer.text, grounded: answer.grounded, sources: answer.sources, mode: answer.mode }])
       await refreshConversations()
     } catch (error: unknown) {
       const problem = describe(error)
@@ -207,7 +210,12 @@ export function Chat() {
                 </p>
               ) : (
                 <div key={i} className="w-fit max-w-2xl rounded-md border border-line bg-white px-4 py-3">
-                  <p className={m.grounded ? '' : 'text-muted'}>{m.text}</p>
+                  {m.mode === 'general' && (
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">
+                      General answer · not from your documents
+                    </p>
+                  )}
+                  <p className={`whitespace-pre-line ${m.grounded || m.mode === 'general' ? '' : 'text-muted'}`}>{m.text}</p>
                   {m.sources.length > 0 && (
                     <div className="mt-3 border-t border-line pt-2">
                       <p className="text-xs font-semibold uppercase tracking-wide text-faint">Sources</p>
@@ -242,8 +250,10 @@ export function Chat() {
           <div className="flex flex-col items-center gap-2 py-10 text-center">
             <h2 className="text-xl font-semibold">Ask about your documents</h2>
             <p className="mx-auto max-w-md text-sm text-muted">
-              Answers come only from approved documents you have access to, with their sources. If
-              the documents do not answer the question, the Copilot says so instead of guessing.
+              Questions about your organization are answered only from approved documents you have
+              access to, with their sources. If the documents do not answer them, the Copilot says so
+              instead of guessing. Ask general questions separately; those answers are marked as
+              not coming from your documents.
             </p>
             {availability === 'unknown' && (
               <p className="text-xs text-muted">The Copilot's status could not be checked; you can still try.</p>

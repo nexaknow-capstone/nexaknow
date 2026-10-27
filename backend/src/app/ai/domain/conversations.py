@@ -42,9 +42,15 @@ class Message:
     position: int
     speaker: Speaker
     text: str
-    # assistant messages only: whether the answer was grounded, and its sources
+    # assistant messages only: whether the answer was grounded, and its
+    # sources. None on an assistant message marks a general answer
+    # (docs/decisions/0026): from the chat model, without documents
     grounded: bool | None = None
     sources: tuple[SourceRef, ...] = ()
+
+    @property
+    def is_general_answer(self) -> bool:
+        return self.speaker is Speaker.ASSISTANT and self.grounded is None
 
     # an assistant answer stays visible only while every document it cited
     # is still one the reader may retrieve; questions are the reader's own
@@ -65,10 +71,21 @@ def title_from(question: str) -> str:
 # (so a revoked document's content never reaches the model again), newest
 # last, at most HISTORY_MESSAGES and HISTORY_CHAR_BUDGET characters
 def history_for_model(messages: list[Message], accessible: set[UUID]) -> list[Message]:
-    visible = [m for m in messages if m.visible_to(accessible)]
+    return _recent([m for m in messages if m.visible_to(accessible)])
+
+
+# the earlier turns a general answer may carry (docs/decisions/0026): the
+# user's own messages and earlier general answers only. Answers from the
+# document path are left out, so no document content reaches a reply that
+# is not checked against sources
+def general_history(messages: list[Message]) -> list[Message]:
+    return _recent([m for m in messages if m.speaker is Speaker.USER or m.is_general_answer])
+
+
+def _recent(messages: list[Message]) -> list[Message]:
     chosen: list[Message] = []
     used = 0
-    for message in reversed(visible[-HISTORY_MESSAGES:]):
+    for message in reversed(messages[-HISTORY_MESSAGES:]):
         if used + len(message.text) > HISTORY_CHAR_BUDGET:
             break
         chosen.append(message)

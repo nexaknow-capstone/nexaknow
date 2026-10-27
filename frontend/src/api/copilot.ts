@@ -16,12 +16,20 @@ export type CopilotSource = {
   excerpt: string
 }
 
+/**
+ * "documents": from the secure document path, grounded or a refusal.
+ * "general": a conversational answer that does not come from documents and
+ * is never grounded (docs/decisions/0026).
+ */
+export type AnswerMode = 'documents' | 'general'
+
 export type CopilotAnswer = {
   conversationId: string
   text: string
   /** False when no supported answer was found: the text is a refusal. */
   grounded: boolean
   sources: CopilotSource[]
+  mode: AnswerMode
 }
 
 export type ConversationSummary = {
@@ -36,7 +44,7 @@ export type HistorySource = Omit<CopilotSource, 'excerpt'>
 export type HistoryMessage =
   | { speaker: 'user'; text: string }
   | { speaker: 'assistant'; hidden: true }
-  | { speaker: 'assistant'; hidden: false; text: string; grounded: boolean; sources: HistorySource[] }
+  | { speaker: 'assistant'; hidden: false; text: string; grounded: boolean; sources: HistorySource[]; mode: AnswerMode }
 
 export type Conversation = {
   id: string
@@ -66,6 +74,7 @@ export async function askCopilot(
   const raw = body as Record<string, unknown>
   if (
     typeof raw.answer !== 'string' || typeof raw.grounded !== 'boolean' || !Array.isArray(raw.sources) ||
+    !isMode(raw.mode) ||
     typeof raw.conversation_id !== 'string' || !isUuid(raw.conversation_id)
   ) {
     throw malformed()
@@ -77,7 +86,9 @@ export async function askCopilot(
   })
   // a refusal never carries sources
   if (!raw.grounded && sources.length > 0) throw malformed()
-  return { conversationId: raw.conversation_id, text: raw.answer, grounded: raw.grounded, sources }
+  // a general answer is never grounded and never has sources
+  if (raw.mode === 'general' && raw.grounded) throw malformed()
+  return { conversationId: raw.conversation_id, text: raw.answer, grounded: raw.grounded, sources, mode: raw.mode }
 }
 
 /** The caller's own conversations, most recently active first. */
@@ -113,7 +124,8 @@ export async function openConversation(getToken: GetToken, id: string): Promise<
     if (m.speaker !== 'assistant' || typeof m.hidden !== 'boolean') throw malformed()
     if (m.hidden) return { speaker: 'assistant', hidden: true }
     if (typeof m.text !== 'string' || typeof m.grounded !== 'boolean' || !Array.isArray(m.sources)) throw malformed()
-    return { speaker: 'assistant', hidden: false, text: m.text, grounded: m.grounded, sources: m.sources.map(toSource) }
+    if (!isMode(m.mode) || (m.mode === 'general' && (m.grounded || m.sources.length > 0))) throw malformed()
+    return { speaker: 'assistant', hidden: false, text: m.text, grounded: m.grounded, sources: m.sources.map(toSource), mode: m.mode }
   })
   return { id, title: raw.title, messages }
 }
@@ -122,6 +134,10 @@ export async function openConversation(getToken: GetToken, id: string): Promise<
 export async function deleteConversation(getToken: GetToken, id: string): Promise<void> {
   if (!isUuid(id)) throw malformed()
   await apiDelete(`/ai/conversations/${id}`, getToken)
+}
+
+function isMode(value: unknown): value is AnswerMode {
+  return value === 'documents' || value === 'general'
 }
 
 function toSource(item: unknown): HistorySource {

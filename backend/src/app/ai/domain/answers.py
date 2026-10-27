@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.ai.domain.intent import Route
+
 # the Copilot's grounding rules (specification §7–8, docs/decisions/0022)
 
 MAX_QUESTION_CHARS = 2000
@@ -51,6 +53,9 @@ class Answer:
     # True only when the text is an answer supported by cited sources
     grounded: bool
     sources: tuple[Source, ...]
+    # GENERAL: a conversational answer from the chat model, never grounded
+    # and never with sources (docs/decisions/0026)
+    route: Route = Route.DOCUMENTS
 
 
 def refusal() -> Answer:

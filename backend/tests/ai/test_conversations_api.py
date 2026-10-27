@@ -12,6 +12,7 @@ from app.ai.adapters.inbound.api import (
     get_question_limiter,
 )
 from app.ai.adapters.outbound.persistence.models import ChatMessageRecord, ChatSessionRecord
+from app.ai.application.general_answer import GENERAL_SYSTEM_PROMPT
 from app.ai.application.ports import ChatUnavailable
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.documents.adapters.outbound.persistence.document_repository import (
@@ -34,10 +35,12 @@ from app.shared.infrastructure.database import create_session_factory
 from app.shared.infrastructure.rate_limit import SlidingWindowLimiter
 from knowledge_support import FakeEmbeddings
 
-# conversation history (docs/decisions/0024) on the real app and nexaknow_test
-# (fixtures client and sign_in_as from tests/conftest.py). The chat model is a
-# test double that repeats the document's secret marker in its answer, so the
-# tests can prove whether an earlier answer's content reaches the model again
+# conversation history (docs/decisions/0024) and message routing (0026) on
+# the real app and nexaknow_test (fixtures client and sign_in_as from
+# tests/conftest.py). The chat model is a test double that repeats the
+# document's secret marker in its document answers, so the tests can prove
+# whether an earlier answer's content reaches the model again; it answers
+# general messages with a greeting carrying a stray citation marker
 
 ADMIN = Principal("user_admin", ActorRole.SUPER_ADMIN, "it")
 FINANCE = AccessRule(RuleEffect.ALLOW, SubjectType.DEPARTMENT, "finance")
@@ -45,15 +48,24 @@ HR = AccessRule(RuleEffect.ALLOW, SubjectType.DEPARTMENT, "hr")
 START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 
 
+GREETING = "¡Hola! Soy NexaKnow. ¿En qué puedo ayudarte?"
+
+
 class EchoingModel:
     def __init__(self):
         self.prompts = []
+        self.systems = []
         self.fail = False
+        # one embedder for every request, so tests can count its calls
+        self.embeddings = FakeEmbeddings()
 
     def complete(self, system, user, max_tokens):
         if self.fail:
             raise ChatUnavailable()
         self.prompts.append(user)
+        self.systems.append(system)
+        if system == GENERAL_SYSTEM_PROMPT:
+            return GREETING + " [2]"
         return "The travel budget is FINANCE-SECRET 5000 euros [1]."
 
 
@@ -61,7 +73,7 @@ class EchoingModel:
 def model(client):
     echoing = EchoingModel()
     app.dependency_overrides[get_chat_model_builder] = lambda: lambda: echoing
-    app.dependency_overrides[get_embeddings_builder] = lambda: FakeEmbeddings
+    app.dependency_overrides[get_embeddings_builder] = lambda: lambda: echoing.embeddings
     app.dependency_overrides[get_configured] = lambda: lambda: True
     app.dependency_overrides[get_question_limiter] = lambda: SlidingWindowLimiter(100, 3600)
     return echoing
@@ -134,7 +146,7 @@ def test_a_first_question_starts_a_conversation_that_can_be_reopened(
     question, reply = opened.json()["messages"]
     assert question == {
         "speaker": "user", "text": "What is the travel budget?", "hidden": False,
-        "grounded": None, "sources": [],
+        "grounded": None, "sources": [], "mode": None,
     }
     assert reply["speaker"] == "assistant"
     assert reply["text"] == answer["answer"]
@@ -181,6 +193,7 @@ def test_an_answer_citing_a_revoked_document_is_hidden_and_not_sent_again(
     assert question["text"] == "What is the travel budget?"  # their own words stay
     assert reply == {
         "speaker": "assistant", "text": None, "hidden": True, "grounded": None, "sources": [],
+        "mode": "documents",
     }
     assert "FINANCE-SECRET" not in str(opened)
 
@@ -286,3 +299,193 @@ def test_conversation_endpoints_need_a_signed_in_provisioned_user(client, sign_i
     assert client.get("/ai/conversations").status_code == 401
     sign_in_as("user_not_provisioned")
     assert client.get("/ai/conversations").status_code == 403
+
+
+# message routing (docs/decisions/0026)
+
+
+@pytest.mark.parametrize("message", ["Hola", "Explain what RAG is", "Help me understand how to use NexaKnow"])
+def test_general_messages_get_a_natural_reply_without_embeddings_or_retrieval(
+    client, sign_in_as, model, corpus, migrated_engine, message
+):
+    sign_in_as("user_employee")
+
+    response = ask(client, message)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "general"
+    assert body["answer"] == GREETING  # the stray [2] is removed
+    assert (body["grounded"], body["sources"]) == (False, [])
+    assert model.embeddings.calls == 0  # nothing embedded, nothing retrieved
+    assert model.systems == [GENERAL_SYSTEM_PROMPT]
+    # no document text can reach a general prompt
+    assert "SECRET" not in model.prompts[0]
+    assert ("user_employee", "ai.ask", "success") in events(migrated_engine)
+
+
+def test_a_greeting_with_an_enterprise_question_takes_the_document_path(
+    client, sign_in_as, model, corpus
+):
+    sign_in_as("user_employee")
+
+    body = ask(client, "Hola, ¿cuál es nuestro presupuesto?").json()
+
+    assert body["mode"] == "documents"
+    # embedded as a search question and looked up in the documents
+    assert model.embeddings.queries == ["Hola, ¿cuál es nuestro presupuesto?"]
+    assert GENERAL_SYSTEM_PROMPT not in model.systems
+    # the English test documents do not answer it: refused, never answered generally
+    assert (body["grounded"], body["sources"]) == (False, [])
+    assert body["answer"].startswith("I could not find enough information")
+
+
+def test_an_enterprise_question_without_evidence_is_still_refused(client, sign_in_as, model, corpus):
+    sign_in_as("user_employee")
+
+    body = ask(client, "What is our parental leave policy in Peru?").json()
+
+    assert body["mode"] == "documents"
+    assert (body["grounded"], body["sources"]) == (False, [])
+    assert body["answer"].startswith("I could not find enough information")
+    assert model.prompts == []  # no evidence: the model is never called
+
+
+def test_a_general_reply_never_carries_earlier_document_answers(client, sign_in_as, model, corpus):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]  # a document answer with FINANCE-SECRET
+
+    body = ask(client, "Gracias", conversation_id).json()
+
+    assert body["mode"] == "general"
+    general_prompt = model.prompts[-1]
+    assert "User: What is the travel budget?" in general_prompt  # the user's own words
+    assert "FINANCE-SECRET" not in general_prompt  # never the document answer
+
+
+def test_another_departments_documents_never_reach_either_path(client, sign_in_as, model, corpus):
+    sign_in_as("user_other")  # hr: may see only hr.txt
+    conversation_id = ask(client, "Hola").json()["conversation_id"]
+
+    documents = ask(client, "What is the travel budget?", conversation_id).json()
+
+    assert [s["filename"] for s in documents["sources"]] == ["hr.txt"]
+    assert all("FINANCE-SECRET" not in prompt for prompt in model.prompts)
+
+
+def test_a_reopened_conversation_marks_general_answers(client, sign_in_as, model, corpus, migrated_engine):
+    sign_in_as("user_employee")
+    conversation_id = ask(client, "Hola").json()["conversation_id"]
+    ask(client, "What is the travel budget?", conversation_id)
+    move_to(migrated_engine, "user_employee", "hr")  # the finance answer becomes hidden
+
+    messages = client.get(f"/ai/conversations/{conversation_id}").json()["messages"]
+
+    assert [(m["speaker"], m["mode"], m["hidden"]) for m in messages] == [
+        ("user", None, False),
+        ("assistant", "general", False),  # no document behind it, so never hidden
+        ("user", None, False),
+        ("assistant", "documents", True),
+    ]
+    assert (messages[1]["text"], messages[1]["grounded"], messages[1]["sources"]) == (GREETING, False, [])
+
+
+def test_general_messages_are_rate_limited_too(client, sign_in_as, model, corpus):
+    app.dependency_overrides[get_question_limiter] = lambda: LIMIT_ONE
+    sign_in_as("user_employee")
+
+    assert ask(client, "Hola").status_code == 200
+    assert ask(client, "Hola").status_code == 429
+
+
+def test_nothing_is_stored_when_the_general_path_is_unavailable(client, sign_in_as, model, corpus, migrated_engine):
+    sign_in_as("user_employee")
+    model.fail = True
+
+    response = ask(client, "Hola")
+
+    assert response.status_code == 503
+    with Session(migrated_engine) as session:
+        assert session.scalars(select(ChatSessionRecord)).all() == []
+    assert ("user_employee", "ai.ask", "failed") in events(migrated_engine)
+
+
+LIMIT_ONE = SlidingWindowLimiter(1, 3600)
+
+
+MIXED = "Explain travel budgets generally, and what is our travel budget?"
+
+
+# a message that also asks about the organization takes only the document
+# path (docs/decisions/0026): one answer, checked and cited, and the general
+# part is never answered from general knowledge
+def test_a_mixed_message_takes_only_the_document_path(client, sign_in_as, model, corpus, migrated_engine):
+    sign_in_as("user_employee")
+
+    response = ask(client, MIXED)
+
+    body = response.json()
+    assert body["mode"] == "documents"
+    assert "general_answer" not in body
+    assert body["grounded"] is True
+    assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
+    # one call, on the document path, with the whole message
+    assert GENERAL_SYSTEM_PROMPT not in model.systems
+    [documents_prompt] = model.prompts
+    assert f"Question: {MIXED}" in documents_prompt
+    assert model.embeddings.queries == [MIXED]
+    # stored as one question and one answer
+    assert stored_messages(migrated_engine) == [(0, "user"), (1, "assistant")]
+
+
+def test_a_mixed_message_without_evidence_is_refused_without_a_general_answer(
+    client, sign_in_as, model, corpus
+):
+    sign_in_as("user_employee")
+
+    body = ask(client, "Explain parental leave generally, and tell me our policy for Peru").json()
+
+    assert (body["mode"], body["grounded"], body["sources"]) == ("documents", False, [])
+    assert body["answer"].startswith("I could not find enough information")
+    assert model.prompts == []  # no evidence: no model call at all, so nothing general either
+
+
+def test_general_questions_work_without_any_indexed_document(client, sign_in_as, model):
+    sign_in_as("user_employee")  # no corpus: nothing approved, nothing indexed
+
+    body = ask(client, "Give me information about operational processes").json()
+
+    assert (body["mode"], body["answer"]) == ("general", GREETING)
+    assert model.embeddings.calls == 0
+
+
+def test_an_organization_question_without_any_indexed_document_is_refused(client, sign_in_as, model):
+    sign_in_as("user_employee")
+
+    body = ask(client, "What is our inventory procedure?").json()
+
+    assert (body["mode"], body["grounded"], body["sources"]) == ("documents", False, [])
+    assert model.prompts == []  # no evidence, no model call, nothing invented
+
+
+@pytest.mark.parametrize("follow_up", ["And in dollars?", "What about hotels?", "Gracias, ¿y para los gerentes?"])
+def test_an_ambiguous_follow_up_keeps_the_document_context(client, sign_in_as, model, corpus, follow_up):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]  # a document answer
+
+    body = ask(client, follow_up, conversation_id).json()
+
+    assert body["mode"] == "documents"
+    assert GENERAL_SYSTEM_PROMPT not in model.systems
+    # the earlier question travels with it, so the follow-up is understood
+    assert model.embeddings.queries[-1] == f"What is the travel budget?\n{follow_up}"
+
+
+def test_a_new_general_request_after_a_document_answer_is_general(client, sign_in_as, model, corpus):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]  # a document answer
+
+    body = ask(client, "Hola, ¿qué es RAG?", conversation_id).json()
+
+    assert (body["mode"], body["answer"]) == ("general", GREETING)
+    assert model.systems[-1] == GENERAL_SYSTEM_PROMPT

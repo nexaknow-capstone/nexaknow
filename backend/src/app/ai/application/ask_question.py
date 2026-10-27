@@ -50,7 +50,7 @@ refers to; it is not a source and must never be cited or relied on as fact.
 Answer in the language of the question, briefly and precisely."""
 
 
-def _escape(text: str) -> str:
+def escape(text: str) -> str:
     # a source cannot close its own block or open a new one
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
@@ -64,12 +64,12 @@ def _evidence(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
 
 # earlier turns as plain text for the model; old citation markers are
 # removed so they cannot be confused with this answer's numbered sources
-def _conversation_block(history: list[Message]) -> str:
+def conversation_block(history: list[Message]) -> str:
     lines = []
     for message in history:
         speaker = "User" if message.speaker is Speaker.USER else "Assistant"
         text = " ".join(CITATION.sub("", message.text).split())
-        lines.append(f"{speaker}: {_escape(text)}")
+        lines.append(f"{speaker}: {escape(text)}")
     return "<conversation>\n" + "\n".join(lines) + "\n</conversation>\n\n"
 
 
@@ -135,12 +135,12 @@ def ask_question(
         for n, c in enumerate(chosen, start=1)
     ]
     blocks = "\n\n".join(
-        f'<source id="{s.number}" document="{_escape(s.filename)}" location="{_escape(s.location or "")}">\n'
-        f"{_escape(c.content)}\n</source>"
+        f'<source id="{s.number}" document="{escape(s.filename)}" location="{escape(s.location or "")}">\n'
+        f"{escape(c.content)}\n</source>"
         for s, c in zip(sources, chosen, strict=True)
     )
-    conversation = _conversation_block(history) if history else ""
-    user = f"{conversation}Question: {_escape(clean)}\n\nSources:\n{blocks}"
+    conversation = conversation_block(history) if history else ""
+    user = f"{conversation}Question: {escape(clean)}\n\nSources:\n{blocks}"
     try:
         text = model.complete(SYSTEM_PROMPT, user, MAX_ANSWER_TOKENS)
     except ChatUnavailable:

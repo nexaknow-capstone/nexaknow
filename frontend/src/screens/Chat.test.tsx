@@ -31,7 +31,7 @@ const available = {
 }
 
 const grounded = {
-  conversation_id: CONVERSATION, answer: 'The travel budget is 5000 euros [1].', grounded: true,
+  conversation_id: CONVERSATION, answer: 'The travel budget is 5000 euros [1].', grounded: true, mode: 'documents',
   sources: [{ number: 1, document_id: ID, filename: 'Budget.pdf', location: 'page 2', excerpt: 'Travel budget: 5000' }],
 }
 
@@ -61,7 +61,7 @@ describe('Chat', () => {
   it('shows an honest refusal without sources', async () => {
     backend({
       ...available,
-      'POST /api/ai/ask': () => json(200, { conversation_id: CONVERSATION, answer: 'I could not find enough information…', grounded: false, sources: [] }),
+      'POST /api/ai/ask': () => json(200, { conversation_id: CONVERSATION, answer: 'I could not find enough information…', grounded: false, sources: [], mode: 'documents' }),
     })
     renderSignedIn(<Chat />, { user: EMPLOYEE })
 
@@ -95,7 +95,7 @@ describe('Chat', () => {
   it('rejects a reply that claims sources for a refusal', async () => {
     backend({
       ...available,
-      'POST /api/ai/ask': () => json(200, { conversation_id: CONVERSATION, answer: 'x', grounded: false,
+      'POST /api/ai/ask': () => json(200, { conversation_id: CONVERSATION, answer: 'x', grounded: false, mode: 'documents',
         sources: [{ number: 1, document_id: ID, filename: 'a.pdf', location: null, excerpt: 'y' }] }),
     })
     renderSignedIn(<Chat />, { user: EMPLOYEE })
@@ -128,9 +128,9 @@ describe('Chat', () => {
         id: CONVERSATION, title: 'Travel budget',
         messages: [
           { speaker: 'user', text: 'What is the travel budget?', hidden: false, grounded: null, sources: [] },
-          { speaker: 'assistant', text: null, hidden: true, grounded: null, sources: [] },
+          { speaker: 'assistant', text: null, hidden: true, grounded: null, sources: [], mode: 'documents' },
           { speaker: 'user', text: 'And the hotel limit?', hidden: false, grounded: null, sources: [] },
-          { speaker: 'assistant', text: 'Hotels up to 150 euros [1].', hidden: false, grounded: true,
+          { speaker: 'assistant', text: 'Hotels up to 150 euros [1].', hidden: false, grounded: true, mode: 'documents',
             sources: [{ number: 1, document_id: ID, filename: 'Hotels.pdf', location: null }] },
         ],
       }),
@@ -194,5 +194,73 @@ describe('Chat', () => {
     renderSignedIn(<Chat />, { user: EMPLOYEE })
 
     expect(await screen.findByText('Your conversations could not be loaded.')).toBeInTheDocument()
+  })
+
+  // message routing (docs/decisions/0026)
+
+  it('labels a general answer as not coming from the documents and shows no sources', async () => {
+    backend({
+      ...available,
+      'POST /api/ai/ask': () => json(200, { conversation_id: CONVERSATION, answer: '¡Hola! ¿En qué puedo ayudarte?', grounded: false, sources: [], mode: 'general' }),
+    })
+    renderSignedIn(<Chat />, { user: EMPLOYEE })
+
+    await ask('Hola')
+
+    expect(await screen.findByText('¡Hola! ¿En qué puedo ayudarte?')).toBeInTheDocument()
+    expect(screen.getByText('General answer · not from your documents')).toBeInTheDocument()
+    expect(screen.queryByText('Sources')).not.toBeInTheDocument()
+  })
+
+  it('does not label a document answer as general', async () => {
+    backend({ ...available, 'POST /api/ai/ask': () => json(200, grounded) })
+    renderSignedIn(<Chat />, { user: EMPLOYEE })
+
+    await ask('What is the travel budget?')
+
+    await screen.findByText('The travel budget is 5000 euros [1].')
+    expect(screen.queryByText('General answer · not from your documents')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a general answer that claims to be grounded', { ...grounded, sources: [], mode: 'general' }],
+    ['a general answer with sources', { ...grounded, grounded: false, mode: 'general' }],
+    ['an answer without a mode', { conversation_id: CONVERSATION, answer: 'x', grounded: false, sources: [] }],
+    ['an unknown mode', { conversation_id: CONVERSATION, answer: 'x', grounded: false, sources: [], mode: 'web' }],
+  ])('rejects %s', async (_case, body) => {
+    backend({ ...available, 'POST /api/ai/ask': () => json(200, body) })
+    renderSignedIn(<Chat />, { user: EMPLOYEE })
+
+    await ask('Hola')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong')
+  })
+
+  it('keeps the general label when a conversation is reopened', async () => {
+    backend({
+      ...available,
+      'GET /api/ai/conversations': () => json(200, [{ id: CONVERSATION, title: 'Hola', updated_at: '2026-10-26T09:00:00Z' }]),
+      [`GET /api/ai/conversations/${CONVERSATION}`]: () => json(200, {
+        id: CONVERSATION, title: 'Hola',
+        messages: [
+          { speaker: 'user', text: 'Hola', hidden: false, grounded: null, sources: [], mode: null },
+          { speaker: 'assistant', text: '¡Hola!', hidden: false, grounded: false, sources: [], mode: 'general' },
+        ],
+      }),
+    })
+    renderSignedIn(<Chat />, { user: EMPLOYEE })
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Hola/ }))
+
+    expect(await screen.findByText('¡Hola!')).toBeInTheDocument()
+    expect(screen.getByText('General answer · not from your documents')).toBeInTheDocument()
+  })
+
+  it('tells people to ask general questions separately', async () => {
+    backend(available)
+
+    renderSignedIn(<Chat />, { user: EMPLOYEE })
+
+    expect(await screen.findByText(/Ask general questions separately/)).toBeInTheDocument()
   })
 })

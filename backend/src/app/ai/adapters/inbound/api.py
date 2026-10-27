@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -21,6 +21,7 @@ from app.ai.application.conversations import (
 )
 from app.ai.application.ports import ChatModel
 from app.ai.domain.answers import InvalidQuestion, MAX_QUESTION_CHARS
+from app.ai.domain.conversations import Speaker
 from app.ai.infrastructure.dependencies import (
     build_chat_model,
     copilot_configured,
@@ -99,6 +100,10 @@ class AnswerResponse(BaseModel):
     # false: no supported answer was found; the text is a refusal
     grounded: bool
     sources: list[SourceResponse]
+    # "documents": the secure document path (grounded or a refusal);
+    # "general": a conversational answer that does not come from documents
+    # and is never grounded (docs/decisions/0026)
+    mode: Literal["documents", "general"]
 
 
 # a question answered only from documents the caller may see (docs/
@@ -155,6 +160,7 @@ def post_ask(
         answer=answer.text,
         grounded=answer.grounded,
         sources=[SourceResponse(**s.__dict__) for s in answer.sources],
+        mode=answer.route.value,
     )
 
 
@@ -193,6 +199,8 @@ class MessageResponse(BaseModel):
     hidden: bool
     grounded: bool | None
     sources: list[HistorySourceResponse]
+    # assistant messages only, as in AnswerResponse; null for questions
+    mode: Literal["documents", "general"] | None
 
 
 class ConversationResponse(BaseModel):
@@ -205,13 +213,20 @@ def to_message_response(shown: ShownMessage, filenames: dict[UUID, str]) -> Mess
     message = shown.message
     if shown.hidden:
         return MessageResponse(
-            speaker=message.speaker.value, text=None, hidden=True, grounded=None, sources=[]
+            speaker=message.speaker.value, text=None, hidden=True, grounded=None, sources=[],
+            mode="documents",
         )
+    if message.speaker is Speaker.USER:
+        mode = None
+    else:
+        mode = "general" if message.is_general_answer else "documents"
     return MessageResponse(
         speaker=message.speaker.value,
         text=message.text,
         hidden=False,
-        grounded=message.grounded,
+        # a general answer is stored without a grounded flag; it never is
+        grounded=False if message.is_general_answer else message.grounded,
+        mode=mode,
         sources=[
             HistorySourceResponse(
                 number=s.number,

@@ -101,6 +101,7 @@ def test_an_employee_gets_an_answer_from_their_documents_only(client, sign_in_as
     assert response.headers["Cache-Control"] == "no-store"
     body = response.json()
     assert body["grounded"] is True
+    assert body["mode"] == "documents"
     assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
     assert "score" not in body["sources"][0]  # no relevance numbers for users
     # the model received only authorized text: never another department's
@@ -128,6 +129,7 @@ def test_without_evidence_the_copilot_refuses_and_the_model_is_not_called(
     body = ask(client, "What is the parental leave policy in Peru?").json()
 
     assert body["grounded"] is False
+    assert body["mode"] == "documents"
     assert body["sources"] == []
     assert model.prompts == []
 

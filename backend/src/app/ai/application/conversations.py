@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.ai.application.ask_question import ask_question
+from app.ai.application.general_answer import answer_generally
 from app.ai.application.ports import ChatModel, ConversationRepository, Reranker
 from app.ai.domain.answers import Answer, check_question
 from app.ai.domain.conversations import (
@@ -11,9 +12,11 @@ from app.ai.domain.conversations import (
     Message,
     SourceRef,
     Speaker,
+    general_history,
     history_for_model,
     title_from,
 )
+from app.ai.domain.intent import Route, route
 from app.audit.application.ports import AuditLog
 from app.audit.application.record_event import record_denial, record_success
 from app.knowledge.application.ports import EmbeddingProvider, KnowledgeRepository
@@ -102,11 +105,15 @@ def delete_conversation(
 
 
 # asks a question in a new conversation (conversation_id None) or continues
-# one of the caller's own. Earlier turns go to the model only if the caller
-# may still see them (history_for_model), so a revoked document's content is
-# never sent again. The question and the answer are stored only after the
-# Copilot answers (a refusal is an answer); if it is unavailable, nothing is
-# stored. Nothing is committed here
+# one of the caller's own. Each message is routed (docs/decisions/0026): a
+# general message is answered by the chat model alone, with no retrieval and
+# no document answers in its history (general_history); a message about the
+# organization takes the document path, even if it also asks something
+# general. The document path's earlier turns go to the model only if the
+# caller may still see them (history_for_model), so a revoked document's
+# content is never sent again. The question and the answer are stored only
+# after the Copilot answers (a refusal is an answer); if it is unavailable,
+# nothing is stored. Nothing is committed here
 def ask_in_conversation(
     actor_id: str,
     question: str,
@@ -129,10 +136,13 @@ def ask_in_conversation(
         conversation = _own(conversations, audit, actor_id, conversation_id, READ_ACTION, lock=True)
         earlier = conversations.messages(conversation.id)
 
-    answer = ask_question(
-        actor_id, clean, authorized_ids, filenames, knowledge, embeddings, model, reranker, audit,
-        history=history_for_model(earlier, set(authorized_ids)),
-    )
+    if route(clean, _last_route(earlier)) is Route.GENERAL:
+        answer = answer_generally(actor_id, clean, model, audit, history=general_history(earlier))
+    else:
+        answer = ask_question(
+            actor_id, clean, authorized_ids, filenames, knowledge, embeddings, model, reranker,
+            audit, history=history_for_model(earlier, set(authorized_ids)),
+        )
 
     if conversation_id is None:
         conversations.add(conversation)
@@ -144,9 +154,19 @@ def ask_in_conversation(
             position + 1,
             Speaker.ASSISTANT,
             answer.text,
-            grounded=answer.grounded,
+            # None marks a general answer when the conversation is reopened
+            grounded=None if answer.route is Route.GENERAL else answer.grounded,
             sources=tuple(SourceRef(s.number, s.document_id, s.location) for s in answer.sources),
         ),
         now,
     )
     return conversation.id, answer
+
+
+# the path of the conversation's last answer, so a short follow-up stays in
+# the same kind of conversation (docs/decisions/0026)
+def _last_route(earlier: list[Message]) -> Route | None:
+    for message in reversed(earlier):
+        if message.speaker is Speaker.ASSISTANT:
+            return Route.GENERAL if message.is_general_answer else Route.DOCUMENTS
+    return None
