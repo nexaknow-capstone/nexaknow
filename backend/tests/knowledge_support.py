@@ -17,12 +17,21 @@ class FakeEmbeddings:
     def __init__(self, fail: bool = False):
         self.fail = fail
         self.calls = 0
+        # the texts embedded as search questions, kept apart from documents
+        self.queries: list[str] = []
 
     def embed(self, texts):
         self.calls += 1
         if self.fail:
             raise EmbeddingsUnavailable("provider down")
         return [embed_text(t) for t in texts]
+
+    def embed_query(self, text):
+        self.calls += 1
+        if self.fail:
+            raise EmbeddingsUnavailable("provider down")
+        self.queries.append(text)
+        return embed_text(text)
 
 
 def embed_text(text: str) -> list[float]:

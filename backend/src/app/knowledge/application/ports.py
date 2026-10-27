@@ -22,11 +22,15 @@ class TextExtractor(Protocol):
 
 # the embedding provider behind an abstraction (specification decision on
 # provider abstraction; docs/decisions/0022). One vector per text, all of
-# `dimensions` length
+# `dimensions` length. embed is for document chunks and embed_query for a
+# search question: some providers embed the two differently (0025), but
+# both always use the same model and vector size
 class EmbeddingProvider(Protocol):
     dimensions: int
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+    def embed_query(self, text: str) -> list[float]: ...
 
 
 # what Knowledge needs from Documents to index one document: never the

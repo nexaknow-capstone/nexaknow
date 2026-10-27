@@ -8,6 +8,9 @@ only check of the real provider. It costs a small amount of OpenAI credit.
 Use synthetic documents only. Never paste the API key into chats, tickets,
 commits, screenshots or logs.
 
+To test at no cost with Google's Gemini free tier instead, follow section 5
+(docs/decisions/0025).
+
 ## 1. Before you start
 
 - The local database `nexaknow` is at the latest migration (0008 or later;
@@ -68,3 +71,57 @@ tests; you do not need to spend credit on it.
 - To switch the Copilot off again, empty `OPENAI_API_KEY` and restart: the
   screen says the Copilot is not configured, and documents wait.
 - If the key was ever exposed, revoke it in the OpenAI dashboard at once.
+
+## 5. Gemini free tier (no cost)
+
+Same flow with Google's Gemini API (docs/decisions/0025). Not yet run.
+
+**Privacy first.** On the free tier Google may use what you send to improve
+its products, and human reviewers may read it; its terms say not to submit
+sensitive, confidential or personal information. With Gemini, the full text
+of every indexed document is sent to Google, as well as each question, its
+retrieved context and recent conversation. Use synthetic documents and
+questions only, never real company data.
+
+1. In Google AI Studio, create an API key in a project **without billing**.
+   Do not add a payment method. Check the project's free-tier limits on
+   AI Studio's rate-limit page; Google does not publish fixed numbers.
+2. In the untracked `.env`:
+
+   | Variable | Value |
+   |---|---|
+   | `AI_PROVIDER` | `gemini` |
+   | `GEMINI_API_KEY` | your AI Studio key (secret) |
+   | `GEMINI_CHAT_MODEL` | `gemini-3.5-flash-lite` |
+   | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` |
+   | `GEMINI_REASONING_EFFORT` | `minimal` |
+   | `KNOWLEDGE_INDEXING_ENABLED` | `true` |
+
+   Check they are present without printing them:
+
+       for k in AI_PROVIDER GEMINI_API_KEY GEMINI_CHAT_MODEL GEMINI_EMBEDDING_MODEL KNOWLEDGE_INDEXING_ENABLED; do grep -q "^$k=." .env && echo "$k set" || echo "$k MISSING"; done
+
+3. If any document was indexed with another provider, choose **Prepare for
+   the Copilot again** on each one: vectors from different models must not
+   be mixed.
+4. Restart the backend and run cases 1–9 and 11 of section 3 with synthetic
+   documents.
+5. Check the stored vectors (read-only), from the repository root:
+
+       docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d nexaknow -At -c "SELECT vector_dims(embedding), round(sqrt((SELECT sum(x*x) FROM unnest(embedding::real[]) x))::numeric, 4) FROM document_chunks LIMIT 5"'
+
+   Each row must read `1536|1.0000`. If a document shows "Not yet available
+   to the Copilot: the AI provider was unavailable", look in the backend log
+   for `gemini embedding request failed: <code>`. `unexpected_dimensions`
+   means Google ignored the requested size: stop and report it, because a
+   different request format needs a new approval (0025).
+6. Check the backend log: it must contain no key, no `x-goog-api-key` and
+   no document text; failures show only a fixed code or an error type.
+7. If answers come back as refusals although the document clearly answers
+   the question, the model may have spent its answer limit thinking: note
+   it and report it before changing any limit.
+
+To switch back to OpenAI, set `AI_PROVIDER=openai` (or remove it) and
+restart, then prepare every indexed document for the Copilot again. To turn
+Gemini off, empty `GEMINI_API_KEY`. If the key was ever exposed, delete it
+in AI Studio at once.

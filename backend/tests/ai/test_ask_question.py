@@ -36,11 +36,19 @@ class Embeddings:
 
     def __init__(self, fail=False):
         self.fail = fail
+        self.documents, self.queries = [], []
 
     def embed(self, texts):
         if self.fail:
             raise EmbeddingsUnavailable()
+        self.documents.extend(texts)
         return [[0.0] * 1536 for _ in texts]
+
+    def embed_query(self, text):
+        if self.fail:
+            raise EmbeddingsUnavailable()
+        self.queries.append(text)
+        return [0.0] * 1536
 
 
 class Model:
@@ -70,6 +78,17 @@ def test_a_supported_answer_comes_with_its_cited_source(fake_audit_log):
     assert answer.text == "The budget is 5000 euros [1]."
     assert [(s.number, s.filename, s.location) for s in answer.sources] == [(1, "Budget.pdf", "page 1")]
     assert [(e.action, e.outcome.value, e.target_id) for e in fake_audit_log.events] == [("ai.ask", "success", None)]
+
+
+# the question is embedded as a search query (docs/decisions/0025), never as
+# a document, with the same provider that indexed the documents
+def test_the_question_is_embedded_as_a_query(fake_audit_log):
+    embeddings = Embeddings()
+
+    ask(Knowledge([chunk("Travel budget: 5000 euros")]), Model(), fake_audit_log, embeddings=embeddings)
+
+    assert embeddings.queries == ["What is the travel budget?"]
+    assert embeddings.documents == []
 
 
 # without evidence the model is never called and nothing is invented

@@ -26,9 +26,12 @@ from app.shared.infrastructure.config import load_environment
 from app.shared.infrastructure.database import create_database_engine
 
 # tests never reach paid or background services, whatever .env holds: set
-# before .env is loaded (variables already set win), so the OpenAI key is
-# empty and the background workers stay off; tests inject test doubles
+# before .env is loaded (variables already set win), so the provider is
+# OpenAI with an empty key, the Gemini key is empty too,
+# and the background workers stay off; tests inject test doubles
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["AI_PROVIDER"] = "openai"
+os.environ["GEMINI_API_KEY"] = ""
 os.environ["KNOWLEDGE_INDEXING_ENABLED"] = "false"
 os.environ["DOCUMENT_PURGE_WORKER_ENABLED"] = "false"
 

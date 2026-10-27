@@ -87,9 +87,12 @@ def test_approved_documents_are_extracted_chunked_embedded_and_stored(factory, s
     document = seed("", name="travel.pdf", content_type="application/pdf",
                     content=make_pdf(["Travel budget is 5000 euros", "Hotels up to 200 a night"]))
 
-    results = index_pending(factory, storage, FakeEmbeddings())
+    embeddings = FakeEmbeddings()
+    results = index_pending(factory, storage, embeddings)
 
     assert [r.state for r in results] == [IndexState.INDEXED]
+    # chunks are embedded as documents, never as search questions (0025)
+    assert embeddings.queries == []
     final = status(factory, document.id)
     assert (final.state, final.chunk_count, final.attempts) == (IndexState.INDEXED, 2, 1)
     with factory() as session:

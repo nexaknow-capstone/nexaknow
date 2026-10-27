@@ -113,7 +113,7 @@ def ask_question(
         return refusal()
     try:
         previous = [m.text for m in history if m.speaker is Speaker.USER][-1:]
-        query_embedding = embeddings.embed(["\n".join([*previous, clean])])[0]
+        query_embedding = embeddings.embed_query("\n".join([*previous, clean]))
     except EmbeddingsUnavailable:
         record_failure(audit, actor_id, ASK_ACTION)
         raise CopilotUnavailable() from None
