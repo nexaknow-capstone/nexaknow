@@ -1,14 +1,27 @@
 from collections.abc import Callable
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.ai.application.ask_question import CopilotUnavailable, FusedOrderReranker, ask_question
+from app.ai.adapters.outbound.persistence.conversation_repository import (
+    SqlAlchemyConversationRepository,
+)
+from app.ai.application.ask_question import CopilotUnavailable, FusedOrderReranker
+from app.ai.application.conversations import (
+    ConversationNotFound,
+    ShownMessage,
+    ask_in_conversation,
+    delete_conversation,
+    list_conversations,
+    open_conversation,
+)
 from app.ai.application.ports import ChatModel
 from app.ai.domain.answers import InvalidQuestion, MAX_QUESTION_CHARS
+from app.ai.domain.conversations import Speaker
 from app.ai.infrastructure.dependencies import (
     build_chat_model,
     copilot_configured,
@@ -69,6 +82,8 @@ def get_status(
 
 class AskRequest(BaseModel):
     question: str = Field(max_length=MAX_QUESTION_CHARS * 2)
+    # continue one of the caller's conversations; omitted starts a new one
+    conversation_id: UUID | None = None
 
 
 class SourceResponse(BaseModel):
@@ -80,15 +95,22 @@ class SourceResponse(BaseModel):
 
 
 class AnswerResponse(BaseModel):
+    conversation_id: UUID
     answer: str
     # false: no supported answer was found; the text is a refusal
     grounded: bool
     sources: list[SourceResponse]
+    # "documents": the secure document path (grounded or a refusal);
+    # "general": a conversational answer that does not come from documents
+    # and is never grounded (docs/decisions/0026)
+    mode: Literal["documents", "general"]
 
 
 # a question answered only from documents the caller may see (docs/
-# decisions/0022). The caller comes from the verified session; role and
-# department are never taken from the request. Limited per user per hour
+# decisions/0022), in a new or one of the caller's own conversations (docs/
+# decisions/0024; someone else's is 404). The caller comes from the verified
+# session; role and department are never taken from the request. Limited
+# per user per hour
 @router.post("/ask", response_model=AnswerResponse)
 def post_ask(
     body: AskRequest,
@@ -112,13 +134,20 @@ def post_ask(
     source = DocumentsSource(session)
     authorized = source.retrievable_ids(principal)
     try:
-        answer = ask_question(
-            principal.user_id, body.question, authorized, source.filenames(authorized),
+        conversation_id, answer = ask_in_conversation(
+            principal.user_id, body.question, body.conversation_id, authorized,
+            source.filenames(authorized), SqlAlchemyConversationRepository(session),
             SqlAlchemyKnowledgeRepository(session), build_embedder(), model,
             FusedOrderReranker(), audit,
         )
     except InvalidQuestion as error:
         raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
+    except ConversationNotFound:
+        # keeps only the audit record of an attempt on someone else's
+        session.commit()
+        raise HTTPException(
+            status_code=404, detail="Conversation not found", headers=NO_STORE
+        ) from None
     except CopilotUnavailable:
         session.commit()
         raise HTTPException(
@@ -127,7 +156,137 @@ def post_ask(
     session.commit()
     response.headers.update(NO_STORE)
     return AnswerResponse(
+        conversation_id=conversation_id,
         answer=answer.text,
         grounded=answer.grounded,
         sources=[SourceResponse(**s.__dict__) for s in answer.sources],
+        mode=answer.route.value,
     )
+
+
+class ConversationSummaryResponse(BaseModel):
+    id: UUID
+    title: str
+    updated_at: datetime
+
+
+# the caller's own conversations, most recently active first
+@router.get("/conversations", response_model=list[ConversationSummaryResponse])
+def get_conversations(
+    response: Response,
+    principal: Annotated[Principal, Depends(get_principal)],
+    session: Annotated[Session, Depends(get_session)],
+) -> list[ConversationSummaryResponse]:
+    response.headers.update(NO_STORE)
+    return [
+        ConversationSummaryResponse(id=c.id, title=c.title, updated_at=c.updated_at)
+        for c in list_conversations(SqlAlchemyConversationRepository(session), principal.user_id)
+    ]
+
+
+class HistorySourceResponse(BaseModel):
+    number: int
+    document_id: UUID
+    filename: str
+    location: str | None
+
+
+class MessageResponse(BaseModel):
+    speaker: str
+    # null when hidden: the answer cited a document the caller can no
+    # longer access (decision 60)
+    text: str | None
+    hidden: bool
+    grounded: bool | None
+    sources: list[HistorySourceResponse]
+    # assistant messages only, as in AnswerResponse; null for questions
+    mode: Literal["documents", "general"] | None
+
+
+class ConversationResponse(BaseModel):
+    id: UUID
+    title: str
+    messages: list[MessageResponse]
+
+
+def to_message_response(shown: ShownMessage, filenames: dict[UUID, str]) -> MessageResponse:
+    message = shown.message
+    if shown.hidden:
+        return MessageResponse(
+            speaker=message.speaker.value, text=None, hidden=True, grounded=None, sources=[],
+            mode="documents",
+        )
+    if message.speaker is Speaker.USER:
+        mode = None
+    else:
+        mode = "general" if message.is_general_answer else "documents"
+    return MessageResponse(
+        speaker=message.speaker.value,
+        text=message.text,
+        hidden=False,
+        # a general answer is stored without a grounded flag; it never is
+        grounded=False if message.is_general_answer else message.grounded,
+        mode=mode,
+        sources=[
+            HistorySourceResponse(
+                number=s.number,
+                document_id=s.document_id,
+                filename=filenames.get(s.document_id, "Document"),
+                location=s.location,
+            )
+            for s in message.sources
+        ],
+    )
+
+
+# one of the caller's own conversations, checked against what they may
+# retrieve now; someone else's is 404 (and the attempt is audited)
+@router.get("/conversations/{conversation_id}", response_model=ConversationResponse)
+def get_conversation(
+    conversation_id: UUID,
+    response: Response,
+    principal: Annotated[Principal, Depends(get_principal)],
+    session: Annotated[Session, Depends(get_session)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+) -> ConversationResponse:
+    source = DocumentsSource(session)
+    accessible = source.retrievable_ids(principal)
+    try:
+        view = open_conversation(
+            SqlAlchemyConversationRepository(session), audit, principal.user_id,
+            conversation_id, set(accessible),
+        )
+    except ConversationNotFound:
+        session.commit()
+        raise HTTPException(
+            status_code=404, detail="Conversation not found", headers=NO_STORE
+        ) from None
+    filenames = source.filenames(accessible)
+    response.headers.update(NO_STORE)
+    return ConversationResponse(
+        id=view.conversation.id,
+        title=view.conversation.title,
+        messages=[to_message_response(m, filenames) for m in view.messages],
+    )
+
+
+# deletes one of the caller's own conversations and its messages; audited
+# (decision 49). Someone else's is 404
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def remove_conversation(
+    conversation_id: UUID,
+    principal: Annotated[Principal, Depends(get_principal)],
+    session: Annotated[Session, Depends(get_session)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+) -> Response:
+    try:
+        delete_conversation(
+            SqlAlchemyConversationRepository(session), audit, principal.user_id, conversation_id
+        )
+    except ConversationNotFound:
+        session.commit()
+        raise HTTPException(
+            status_code=404, detail="Conversation not found", headers=NO_STORE
+        ) from None
+    session.commit()
+    return Response(status_code=204, headers=NO_STORE)

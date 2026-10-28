@@ -24,6 +24,9 @@ const ACTION_LABELS: Record<string, string> = {
   'audit.read': 'Audit log read',
   'user.list': 'User list viewed',
   'user.access_change': 'Role or department changed',
+  'user.disable': 'Account disabled',
+  'user.enable': 'Account re-enabled',
+  'user.disabled_access': 'Disabled account refused',
   'user.id_correction_from': 'User id corrected (old id)',
   'user.id_correction_to': 'User id corrected (new id)',
   'document.download': 'Document downloaded',
@@ -35,6 +38,11 @@ const ACTION_LABELS: Record<string, string> = {
   'document.approve_deletion_request': 'Deletion request approved',
   'document.request_purge': 'Permanent deletion ordered',
   'document.purge': 'Document permanently deleted',
+  'document.list_deleted': 'Deleted documents viewed',
+  'knowledge.reindex': 'Document reindexed',
+  'ai.ask': 'Copilot question',
+  'ai.conversation_read': 'Conversation opened',
+  'ai.conversation_delete': 'Conversation deleted',
 }
 
 const OUTCOME_LABELS: Record<AuditOutcome, string> = {

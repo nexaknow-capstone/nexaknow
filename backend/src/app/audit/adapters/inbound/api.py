@@ -14,7 +14,7 @@ from app.audit.application.list_audit_events import (
 from app.audit.application.ports import AuditLog, AuditTrail
 from app.audit.domain.events import AuditEvent, AuditOutcome
 from app.audit.infrastructure.dependencies import get_audit_log, get_audit_trail
-from app.identity.adapters.inbound.authentication import get_authenticated_user_id
+from app.identity.adapters.inbound.authentication import get_active_user_id
 from app.identity.application.actor_profile import get_actor_profile
 from app.identity.application.get_current_user import UserNotProvisioned
 from app.identity.application.ports import UserRepository
@@ -57,7 +57,7 @@ def to_response(event: AuditEvent) -> AuditEventResponse:
 # the caller's role from PostgreSQL, or None when the verified Clerk user
 # is not provisioned; the use case refuses both non-Super-Admins and None
 def get_actor_role(
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> str | None:
     try:
@@ -76,7 +76,7 @@ def get_actor_role(
 )
 def get_audit_events(
     response: Response,
-    actor_id: Annotated[str, Depends(get_authenticated_user_id)],
+    actor_id: Annotated[str, Depends(get_active_user_id)],
     actor_role: Annotated[str | None, Depends(get_actor_role)],
     trail: Annotated[AuditTrail, Depends(get_audit_trail)],
     audit: Annotated[AuditLog, Depends(get_audit_log)],

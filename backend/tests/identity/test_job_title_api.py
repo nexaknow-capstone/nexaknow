@@ -42,7 +42,8 @@ def test_super_admin_sets_their_own_title(client, sign_in_as, migrated_engine):
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {
-        "id": "user_admin", "role": "super_admin", "department": "it", "job_title": "CEO"
+        "id": "user_admin", "role": "super_admin", "department": "it", "job_title": "CEO",
+        "active": True,
     }
     assert stored_user(migrated_engine, "user_admin") == User(
         id="user_admin", role=Role.SUPER_ADMIN, department="it", job_title="CEO"

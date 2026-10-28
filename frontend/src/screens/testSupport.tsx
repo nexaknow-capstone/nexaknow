@@ -46,11 +46,26 @@ export function backendDocument(overrides: Record<string, unknown> = {}) {
   }
 }
 
+// the Documents screen also asks whether documents are available to the
+// Copilot; that side request gets this neutral answer and does not consume
+// the queued responses, so tests keep describing the documents calls in order
+export const NO_INDEX_STATUS = { provider_configured: true, documents: [] }
+
+/** The requests a test made, as "METHOD /path", without the Copilot side request. */
+export function documentRequests(fetchMock: { mock: { calls: unknown[] } }): string[] {
+  return (fetchMock.mock.calls as unknown as [string, RequestInit][])
+    .filter(([url]) => url !== '/api/knowledge/status')
+    .map(([url, init]) => `${init.method} ${url}`)
+}
+
 /** Replaces only the browser's fetch; the real adapter and apiGet run. */
 export function respondWith(...responses: Array<{ status: number; body?: unknown }>) {
   const queue = [...responses]
-  const fetchMock = vi.fn(async () => {
-    const { status, body } = queue.length > 1 ? queue.shift()! : queue[0]
+  const fetchMock = vi.fn(async (url?: string) => {
+    const { status, body } =
+      url === '/api/knowledge/status'
+        ? { status: 200, body: NO_INDEX_STATUS }
+        : queue.length > 1 ? queue.shift()! : queue[0]
     return {
       status,
       ok: status >= 200 && status < 300,

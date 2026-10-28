@@ -3,7 +3,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { Documents } from './Documents'
 import { AuthContext, type AuthValue } from '../auth/context'
-import { EMPLOYEE, MANAGER, SUPER_ADMIN, backendDocument, renderSignedIn, respondWith } from './testSupport'
+import {
+  EMPLOYEE, MANAGER, NO_INDEX_STATUS, SUPER_ADMIN, backendDocument, documentRequests, renderSignedIn,
+  respondWith,
+} from './testSupport'
 
 const approved = backendDocument({
   id: '0b6d5c1e-8f2a-4c3b-9d4e-5f6a7b8c9d0e',
@@ -82,7 +85,7 @@ describe('Documents screen', () => {
 
     expect(await screen.findByText('Q3 Budget.pdf')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(documentRequests(fetchMock)).toHaveLength(2)
   })
 
   it('asks the person to sign in again on 401, without a retry', async () => {
@@ -158,7 +161,11 @@ describe('Documents screen', () => {
   // not replace the current result if it answers late
   it('ignores a late answer from a discarded request', async () => {
     const answers: Array<(body: unknown) => void> = []
-    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => new Promise((resolve) => {
+      if (url === '/api/knowledge/status') {
+        resolve({ status: 200, ok: true, headers: new Headers({ 'Content-Type': 'application/json' }), json: async () => NO_INDEX_STATUS })
+        return
+      }
       answers.push((body) => resolve({
         status: 200,
         ok: true,
@@ -208,10 +215,7 @@ describe('Documents screen uploads', () => {
 
     expect(await screen.findByRole('button', { name: /Fresh\.pdf/ })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Uploaded “Fresh.pdf”: Pending approval.')
-    const calls = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
-      ([url, init]) => `${init.method} ${url}`
-    )
-    expect(calls).toEqual(['GET /api/documents', 'POST /api/documents', 'GET /api/documents'])
+    expect(documentRequests(fetchMock)).toEqual(['GET /api/documents', 'POST /api/documents', 'GET /api/documents'])
   })
 })
 
@@ -222,11 +226,7 @@ describe('Documents screen reviews', () => {
   const decided = (status: string) =>
     backendDocument({ status, reviewed_by: 'user_admin', reviewed_at: '2026-10-16T10:30:00Z' })
 
-  function calls(fetchMock: { mock: { calls: unknown[] } }) {
-    return (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
-      ([url, init]) => `${init.method} ${url}`
-    )
-  }
+  const calls = documentRequests
 
   function answer(body: unknown) {
     return {
@@ -297,7 +297,7 @@ describe('Documents screen reviews', () => {
     const dialog = await openReview()
     fireEvent.click(dialog.getByRole('button', { name: 'Reject' }))
     expect(dialog.getByText('Reject “Q3 Budget.pdf”? This cannot be undone.')).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(documentRequests(fetchMock)).toHaveLength(1)
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Reject' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Confirm rejection' }))
@@ -364,7 +364,7 @@ describe('Documents screen reviews', () => {
       'Only a Super Admin can approve or reject documents.'
     )
     expect(dialog.getByRole('button', { name: 'Approve' })).toBeEnabled()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(documentRequests(fetchMock)).toHaveLength(2)
   })
 
   it('asks to sign in again when the session has expired', async () => {
@@ -392,5 +392,88 @@ describe('Documents screen reviews', () => {
       'Could not reach the server. Check the documents list before trying again.'
     )
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+// whether approved documents are available to the Copilot (docs/decisions/0022)
+describe('Documents screen Copilot availability', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => vi.unstubAllGlobals())
+
+  const ready = backendDocument({ id: '0b6d5c1e-8f2a-4c3b-9d4e-5f6a7b8c9d0e', filename: 'Ready.pdf', status: 'approved' })
+  const scanned = backendDocument({ id: '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d', filename: 'Scan.pdf', status: 'approved' })
+
+  function backend(index: unknown, extra: Record<string, () => unknown> = {}) {
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const key = `${init.method} ${url}`
+      const body =
+        key === 'GET /api/documents' ? [ready, scanned, pending]
+          : key === 'GET /api/knowledge/status' ? index
+            : extra[key]?.()
+      if (body === undefined) throw new Error(`unexpected ${key}`)
+      return { status: 200, ok: true, headers: new Headers({ 'Content-Type': 'application/json' }), json: async () => body }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  const index = {
+    provider_configured: true,
+    documents: [
+      { document_id: ready.id, state: 'indexed', problem: null },
+      { document_id: scanned.id, state: 'not_indexable', problem: 'no_text' },
+    ],
+  }
+
+  it('says which approved documents the Copilot can use, with a safe reason when not', async () => {
+    backend(index)
+
+    renderSignedIn(<Documents />, { user: EMPLOYEE })
+
+    expect(await screen.findByText('Available to the Copilot')).toBeInTheDocument()
+    expect(screen.getByText(/Not available to the Copilot: it contains no readable text/)).toBeInTheDocument()
+    // nothing is said about documents that are not approved
+    expect(screen.getAllByText(/Copilot/)).toHaveLength(2)
+  })
+
+  it('explains that documents wait while no AI provider is configured', async () => {
+    backend({ provider_configured: false, documents: [] })
+
+    renderSignedIn(<Documents />, { user: EMPLOYEE })
+
+    expect(await screen.findAllByText('Waiting: the AI provider is not configured yet')).toHaveLength(2)
+  })
+
+  it('still lists the documents when the availability cannot be loaded', async () => {
+    backend({ unexpected: true })
+
+    renderSignedIn(<Documents />, { user: EMPLOYEE })
+
+    expect(await screen.findByText('Ready.pdf')).toBeInTheDocument()
+    expect(screen.queryByText(/Copilot/)).not.toBeInTheDocument()
+  })
+
+  it('lets a Super Admin queue a document again', async () => {
+    const fetchMock = backend(index, {
+      [`POST /api/knowledge/documents/${scanned.id}/reindex`]: () => ({ document_id: scanned.id, state: 'queued', problem: null }),
+    })
+    renderSignedIn(<Documents />, { user: SUPER_ADMIN })
+
+    fireEvent.click(await screen.findByRole('button', { name: /Scan\.pdf/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare for the Copilot again' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('“Scan.pdf” will be prepared for the Copilot again.')
+    const posts = (fetchMock.mock.calls as unknown as [string, RequestInit][]).filter(([, i]) => i.method === 'POST')
+    expect(posts.map(([url]) => url)).toEqual([`/api/knowledge/documents/${scanned.id}/reindex`])
+  })
+
+  it('offers no reindexing to anyone but a Super Admin', async () => {
+    backend(index)
+    renderSignedIn(<Documents />, { user: MANAGER })
+
+    fireEvent.click(await screen.findByRole('button', { name: /Scan\.pdf/ }))
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Not available to the Copilot')
+    expect(screen.queryByRole('button', { name: 'Prepare for the Copilot again' })).not.toBeInTheDocument()
   })
 })

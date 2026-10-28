@@ -6,6 +6,7 @@ import {
   provisionUser,
   setUserAccess,
   setUserJobTitle,
+  setUserStatus,
   type ManagedUser,
 } from '../api/users'
 import type { Role } from '../auth/context'
@@ -28,6 +29,7 @@ const DETAILS: Record<string, string> = {
   'Job title cannot be blank': 'Enter a job title, or leave it empty to remove it.',
   'Job title is too long': 'Use at most 100 characters for the job title.',
   'Job title contains invalid characters': 'Remove line breaks and control characters from the job title.',
+  'You cannot disable or enable your own account': 'You cannot disable or enable your own account.',
   'User already provisioned with different details':
     'This person already has an account with a different role or department. Change it in the list instead.',
 }
@@ -53,10 +55,11 @@ type Load =
   | { kind: 'error'; problem: Problem }
 
 /**
- * User administration (docs/decisions/0021): the real list from PostgreSQL,
- * with names from Clerk. Super Admins change other users' role, department
- * and title, and give new Clerk users access. The backend authorizes and
- * audits every change; this screen shows success only after it answers.
+ * User administration (docs/decisions/0021, 0023): the real list from
+ * PostgreSQL, with names from Clerk. Super Admins change other users' role,
+ * department and title, disable or re-enable accounts, and give new Clerk
+ * users access. The backend authorizes and audits every change; this screen
+ * shows success only after it answers.
  */
 export function Admin() {
   const { getToken, signOut, refreshUser } = useAuth()
@@ -198,7 +201,14 @@ function UserRow({
           <p className="text-xs text-muted">{user.email ?? 'Email unknown'}</p>
           <p className="break-all font-mono text-xs text-faint">{user.id}</p>
         </div>
-        <RoleBadge role={user.role} />
+        <div className="flex items-center gap-2">
+          {!user.active && (
+            <span className="rounded border border-deny px-2 py-0.5 text-xs font-semibold text-deny">
+              Disabled
+            </span>
+          )}
+          <RoleBadge role={user.role} />
+        </div>
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -253,7 +263,76 @@ function UserRow({
           </div>
         )}
       </div>
+      {!isSelf && <AccountStatus user={user} label={label} onSaved={onSaved} onSignIn={onSignIn} />}
     </li>
+  )
+}
+
+/**
+ * Offboarding (docs/decisions/0023): disabling takes effect on the person's
+ * next request, keeps their record, documents and audit history, and can be
+ * undone. Disabling asks for confirmation first; re-enabling does not.
+ */
+function AccountStatus({
+  user,
+  label,
+  onSaved,
+  onSignIn,
+}: {
+  user: ManagedUser
+  label: string
+  onSaved: (saved: ManagedUser) => Promise<void>
+  onSignIn: () => void
+}) {
+  const { getToken } = useAuth()
+  const [state, setState] = useState<
+    { kind: 'idle' } | { kind: 'confirming' } | { kind: 'saving' } | { kind: 'failed'; problem: Problem }
+  >({ kind: 'idle' })
+
+  async function apply(active: boolean) {
+    setState({ kind: 'saving' })
+    try {
+      const saved = await setUserStatus(getToken, user.id, active)
+      setState({ kind: 'idle' })
+      await onSaved(saved)
+    } catch (error: unknown) {
+      setState({ kind: 'failed', problem: describe(error, 'The account status could not be changed.') })
+    }
+  }
+
+  const saving = state.kind === 'saving'
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
+      {user.active ? (
+        state.kind === 'confirming' ? (
+          <>
+            <p className="text-sm text-ink">
+              Disable {label}? They lose all access on their next request. Their documents and
+              audit history are kept.
+            </p>
+            <Button onClick={() => apply(false)}>Confirm disable</Button>
+            <Button variant="secondary" onClick={() => setState({ kind: 'idle' })}>Cancel</Button>
+          </>
+        ) : (
+          <Button variant="secondary" disabled={saving} onClick={() => setState({ kind: 'confirming' })}>
+            {saving ? 'Disabling…' : 'Disable account'}
+          </Button>
+        )
+      ) : (
+        <>
+          <p className="text-sm text-muted">This account is disabled and cannot use NexaKnow.</p>
+          <Button variant="secondary" disabled={saving} onClick={() => apply(true)}>
+            {saving ? 'Enabling…' : 'Re-enable account'}
+          </Button>
+        </>
+      )}
+      {state.kind === 'failed' && (
+        <div role="alert" className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-deny">{state.problem.message}</p>
+          {state.problem.signIn && <Button variant="secondary" onClick={onSignIn}>Sign in again</Button>}
+        </div>
+      )}
+    </div>
   )
 }
 

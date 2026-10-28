@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
+from app.ai.adapters.outbound.persistence.models import ChatMessageRecord, ChatSessionRecord
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.documents.adapters.outbound.persistence.models import (
     DeletionRequestRecord,
@@ -36,11 +37,15 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0006"]
+    assert script.get_heads() == ["0008"]
 
 
 @pytest.mark.parametrize(
-    "model", [AuditEventRecord, DocumentAccessRuleRecord, DeletionRequestRecord]
+    "model",
+    [
+        AuditEventRecord, DocumentAccessRuleRecord, DeletionRequestRecord,
+        ChatSessionRecord, ChatMessageRecord,
+    ],
 )
 def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     sql = offline_sql(monkeypatch, "upgrade", "head")
@@ -49,8 +54,8 @@ def test_upgrade_creates_each_table_exactly_as_its_model(monkeypatch, model):
     assert " ".join(str(expected).split()) in sql
 
 
-# users is created in 0001 and gets job_title in 0004; together they must
-# give exactly the columns of UserRecord
+# users is created in 0001, gets job_title in 0004 and disabled_at in 0007;
+# together they must give exactly the columns of UserRecord
 def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
     sql = offline_sql(monkeypatch, "upgrade", "head")
 
@@ -59,10 +64,46 @@ def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
         "department VARCHAR NOT NULL, PRIMARY KEY (id) )"
     ) in sql
     assert "ALTER TABLE users ADD COLUMN job_title VARCHAR(100)" in sql
+    assert "ALTER TABLE users ADD COLUMN disabled_at TIMESTAMP WITH TIME ZONE" in sql
     assert [c.name for c in UserRecord.__table__.columns] == [
-        "id", "role", "department", "job_title"
+        "id", "role", "department", "job_title", "disabled_at"
     ]
     assert str(UserRecord.__table__.c.job_title.type) == "VARCHAR(100)"
+
+
+# additive and reversible: existing users get NULL, which means active
+def test_upgrade_to_0007_only_adds_the_disabled_at_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0006:0007")
+
+    assert "ALTER TABLE users ADD COLUMN disabled_at TIMESTAMP WITH TIME ZONE" in sql
+    assert "NOT NULL" not in sql.split("ADD COLUMN disabled_at")[1].split(";")[0]
+    assert "DROP" not in sql
+
+
+# conversation history (docs/decisions/0024): two new tables, nothing else
+def test_upgrade_to_0008_only_creates_the_chat_tables(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0007:0008")
+
+    assert "CREATE TABLE chat_sessions" in sql
+    assert "CREATE TABLE chat_messages" in sql
+    assert "ON DELETE CASCADE" in sql
+    assert "DROP" not in sql
+    assert "ALTER TABLE" not in sql
+
+
+def test_downgrade_of_0008_drops_only_the_chat_tables(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0008:0007")
+
+    assert "DROP TABLE chat_messages" in sql
+    assert "DROP TABLE chat_sessions" in sql
+    assert sql.count("DROP TABLE") == 2
+
+
+def test_downgrade_of_0007_drops_only_the_disabled_at_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0007:0006")
+
+    assert "ALTER TABLE users DROP COLUMN disabled_at" in sql
+    assert "DROP TABLE" not in sql
 
 
 DELETION_COLUMNS = [
@@ -177,10 +218,12 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
 
     command.upgrade(alembic_config(), "head")
     columns = {c["name"]: c for c in inspect(engine).get_columns("users")}
-    assert set(columns) == {"id", "role", "department", "job_title"}
-    # only the job title is optional; role and department stay required
+    assert set(columns) == {"id", "role", "department", "job_title", "disabled_at"}
+    # only the job title and disabled_at are optional; role and department
+    # stay required
     assert {name: c["nullable"] for name, c in columns.items()} == {
-        "id": False, "role": False, "department": False, "job_title": True
+        "id": False, "role": False, "department": False, "job_title": True,
+        "disabled_at": True,
     }
     assert columns["job_title"]["type"].length == 100
 
@@ -219,9 +262,16 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
     chunks = {c["name"] for c in inspect(engine).get_columns("document_chunks")}
     assert chunks == {"id", "document_id", "position", "content", "location", "embedding", "content_tsv"}
 
+    messages = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("chat_messages")}
+    assert messages == {
+        "session_id": False, "position": False, "speaker": False, "content": False,
+        "grounded": True, "sources": False, "created_at": False,
+    }
+
     command.downgrade(alembic_config(), "base")
     for table in (
         "users", "audit_events", "documents", "document_access_rules",
         "document_deletion_requests", "document_chunks", "document_index_states",
+        "chat_sessions", "chat_messages",
     ):
         assert not inspect(engine).has_table(table)

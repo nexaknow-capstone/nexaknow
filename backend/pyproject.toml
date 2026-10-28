@@ -23,6 +23,8 @@ dependencies = [
     "openpyxl>=3.1",
     "python-pptx>=1.0",
     "openai>=1.50",
+    # Gemini embeddings through Google's REST API (docs/decisions/0025)
+    "httpx>=0.28",
 ]
 
 [project.optional-dependencies]

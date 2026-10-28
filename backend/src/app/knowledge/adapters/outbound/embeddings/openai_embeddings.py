@@ -39,10 +39,18 @@ class OpenAIEmbeddings:
             raise EmbeddingsUnavailable("unexpected embedding shape")
         return vectors
 
+    # OpenAI embeds questions and documents the same way
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed([text])[0]
 
-# no key configured: indexing waits and the Copilot says it is not configured
+
+# no provider configured: indexing waits and the Copilot says it is not
+# configured
 class NoEmbeddings:
     dimensions = EMBEDDING_DIMENSIONS
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        raise EmbeddingsUnavailable("OPENAI_API_KEY is not set")
+        raise EmbeddingsUnavailable("no embedding provider is configured")
+
+    def embed_query(self, text: str) -> list[float]:
+        raise EmbeddingsUnavailable("no embedding provider is configured")

@@ -101,6 +101,7 @@ def test_an_employee_gets_an_answer_from_their_documents_only(client, sign_in_as
     assert response.headers["Cache-Control"] == "no-store"
     body = response.json()
     assert body["grounded"] is True
+    assert body["mode"] == "documents"
     assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
     assert "score" not in body["sources"][0]  # no relevance numbers for users
     # the model received only authorized text: never another department's
@@ -109,6 +110,37 @@ def test_an_employee_gets_an_answer_from_their_documents_only(client, sign_in_as
     assert "FINANCE-SECRET" in prompt
     assert "HR-SECRET" not in prompt
     assert "DELETED-SECRET" not in prompt
+
+
+# the Super Admin (department it) draws on every approved document, finance
+# and hr included, but never on a deleted one (docs/decisions/0027)
+def test_the_super_admin_gets_answers_from_every_approved_document(client, sign_in_as, model, corpus):
+    sign_in_as("user_admin")
+
+    body = ask(client).json()
+
+    assert (body["mode"], body["grounded"]) == ("documents", True)
+    assert body["sources"][0]["filename"] in {"finance.txt", "hr.txt"}
+    prompt = "\n".join(model.prompts)
+    assert "FINANCE-SECRET" in prompt and "HR-SECRET" in prompt
+    assert "DELETED-SECRET" not in prompt
+
+
+def test_the_super_admin_gets_no_answer_once_every_document_is_deleted(
+    client, sign_in_as, model, corpus, migrated_engine
+):
+    with Session(migrated_engine) as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        for name in ("finance", "hr"):
+            repository.save(repository.get(corpus[name].id).soft_delete(
+                ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+    sign_in_as("user_admin")
+
+    body = ask(client).json()
+
+    assert (body["grounded"], body["sources"]) == (False, [])
+    assert model.prompts == []  # nothing left to retrieve: no model call
 
 
 def test_another_department_sees_only_its_own_documents(client, sign_in_as, model, corpus):
@@ -128,6 +160,7 @@ def test_without_evidence_the_copilot_refuses_and_the_model_is_not_called(
     body = ask(client, "What is the parental leave policy in Peru?").json()
 
     assert body["grounded"] is False
+    assert body["mode"] == "documents"
     assert body["sources"] == []
     assert model.prompts == []
 

@@ -36,11 +36,19 @@ class Embeddings:
 
     def __init__(self, fail=False):
         self.fail = fail
+        self.documents, self.queries = [], []
 
     def embed(self, texts):
         if self.fail:
             raise EmbeddingsUnavailable()
+        self.documents.extend(texts)
         return [[0.0] * 1536 for _ in texts]
+
+    def embed_query(self, text):
+        if self.fail:
+            raise EmbeddingsUnavailable()
+        self.queries.append(text)
+        return [0.0] * 1536
 
 
 class Model:
@@ -72,6 +80,17 @@ def test_a_supported_answer_comes_with_its_cited_source(fake_audit_log):
     assert [(e.action, e.outcome.value, e.target_id) for e in fake_audit_log.events] == [("ai.ask", "success", None)]
 
 
+# the question is embedded as a search query (docs/decisions/0025), never as
+# a document, with the same provider that indexed the documents
+def test_the_question_is_embedded_as_a_query(fake_audit_log):
+    embeddings = Embeddings()
+
+    ask(Knowledge([chunk("Travel budget: 5000 euros")]), Model(), fake_audit_log, embeddings=embeddings)
+
+    assert embeddings.queries == ["What is the travel budget?"]
+    assert embeddings.documents == []
+
+
 # without evidence the model is never called and nothing is invented
 @pytest.mark.parametrize(
     ("chunks", "ids"),
@@ -100,6 +119,67 @@ def test_citations_to_missing_sources_are_removed():
     answer = ground("True [1] and [9].", sources)
 
     assert answer.text == "True [1] and ."
+    assert [s.number for s in answer.sources] == [1]
+
+
+# grouped citations, as Gemini writes them, support an answer like separate
+# ones; only sources that were actually provided count
+SIX = [Source(n, DOC, f"{n}.pdf", None, "x") for n in range(1, 7)]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The code is STOCK-DELTA-6419 [1, 2, 3].",
+        "The code is STOCK-DELTA-6419 [1,2,3].",
+        "The code is STOCK-DELTA-6419 [1][2][3].",
+        "The code is STOCK-DELTA-6419 [1] [2, 3].",
+    ],
+)
+def test_grouped_and_separate_citations_ground_an_answer(reply):
+    answer = ground(reply, SIX)
+
+    assert answer.grounded is True
+    assert answer.text == reply
+    assert [s.number for s in answer.sources] == [1, 2, 3]
+
+
+def test_invalid_numbers_are_removed_from_a_group():
+    answer = ground("The code is X [1, 9].", SIX)
+
+    assert answer.grounded is True
+    assert answer.text == "The code is X [1]."
+    assert [s.number for s in answer.sources] == [1]
+
+
+def test_a_group_with_several_invalid_numbers_keeps_only_the_valid_ones():
+    answer = ground("A [7, 2, 9, 4].", SIX)
+
+    assert answer.text == "A [2, 4]."
+    assert [s.number for s in answer.sources] == [2, 4]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The code is X [8, 9].",  # only sources that were not provided
+        "The code is X [7][8].",
+        "The code is X.",  # no citation at all
+        "The code is X (1, 2).",  # not a citation marker
+    ],
+)
+def test_an_answer_without_a_valid_citation_is_refused(reply):
+    answer = ground(reply, SIX)
+
+    assert answer.grounded is False
+    assert answer.text == INSUFFICIENT_EVIDENCE
+    assert answer.sources == ()
+
+
+def test_a_group_without_valid_numbers_is_removed_when_another_citation_is_valid():
+    answer = ground("A [1]. B [8, 9].", SIX)
+
+    assert answer.text == "A [1]. B ."
     assert [s.number for s in answer.sources] == [1]
 
 

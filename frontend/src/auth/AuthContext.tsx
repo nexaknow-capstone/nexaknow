@@ -2,17 +2,18 @@ import { useCallback, useEffect, useState } from 'react'
 import { useUser, useClerk, useAuth as useClerkAuth } from '@clerk/react'
 import { AuthContext } from './context'
 import type { User } from './context'
-import { fetchCurrentUser, UserNotProvisioned } from './currentUser'
+import { AccountDisabled, fetchCurrentUser, UserNotProvisioned } from './currentUser'
 
 /**
- * Four states rather than a pair of booleans. Resolving the current user can
- * now fail in two distinct ways, and "not provisioned" is not an error the
- * person can do anything about by retrying.
+ * Explicit states rather than a pair of booleans. Resolving the current user
+ * can fail in several distinct ways, and neither "not provisioned" nor
+ * "disabled" is an error the person can do anything about by retrying.
  */
 type Status =
   | { kind: 'loading' }
   | { kind: 'ready'; user: User | null }
   | { kind: 'not-provisioned' }
+  | { kind: 'disabled' }
   | { kind: 'error'; message: string }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -51,6 +52,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch((cause: unknown) => {
         if (cancelled) return
+        if (cause instanceof AccountDisabled) {
+          setStatus({ kind: 'disabled' })
+          return
+        }
         if (cause instanceof UserNotProvisioned) {
           setStatus({ kind: 'not-provisioned' })
           return
@@ -87,6 +92,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           You have signed in, but an administrator has not yet given your
           account a role and department. Until they do, there is nothing here
           for you to see.
+        </p>
+        <button
+          type="button"
+          onClick={() => signOut()}
+          className="mt-4 rounded border border-line px-3 py-1.5 text-sm hover:bg-paper"
+        >
+          Sign out
+        </button>
+      </Centred>
+    )
+  }
+
+  if (status.kind === 'disabled') {
+    return (
+      <Centred>
+        <h1 className="text-lg font-semibold text-ink">Your account has been disabled</h1>
+        <p className="mt-2 text-sm text-muted">
+          An administrator has disabled your NexaKnow access. If you think this
+          is a mistake, contact your administrator.
         </p>
         <button
           type="button"

@@ -47,7 +47,8 @@ def test_super_admin_provisions_user_and_audit_event_together(
 
     assert response.status_code == 201
     assert response.json() == {
-        "id": "user_new", "role": "manager", "department": "hr", "job_title": None
+        "id": "user_new", "role": "manager", "department": "hr", "job_title": None,
+        "active": True,
     }
     assert stored_user(migrated_engine, "user_new") == User(
         id="user_new", role=Role.MANAGER, department="hr"

@@ -87,9 +87,12 @@ def test_approved_documents_are_extracted_chunked_embedded_and_stored(factory, s
     document = seed("", name="travel.pdf", content_type="application/pdf",
                     content=make_pdf(["Travel budget is 5000 euros", "Hotels up to 200 a night"]))
 
-    results = index_pending(factory, storage, FakeEmbeddings())
+    embeddings = FakeEmbeddings()
+    results = index_pending(factory, storage, embeddings)
 
     assert [r.state for r in results] == [IndexState.INDEXED]
+    # chunks are embedded as documents, never as search questions (0025)
+    assert embeddings.queries == []
     final = status(factory, document.id)
     assert (final.state, final.chunk_count, final.attempts) == (IndexState.INDEXED, 2, 1)
     with factory() as session:
@@ -184,6 +187,32 @@ def found(factory, principal, question="travel budget"):
 )
 def test_retrieval_returns_only_documents_the_caller_may_see(factory, corpus, principal, visible):
     assert found(factory, principal) == {corpus[name].id for name in visible}
+
+
+# the Super Admin draws on every approved, not deleted document, whatever its
+# rules, but never on pending, rejected or deleted ones (docs/decisions/0027)
+def test_the_super_admin_retrieves_every_approved_document_and_nothing_else(factory, corpus, seed):
+    denied = seed("Board pay plan", rules=(FINANCE, AccessRule(RuleEffect.DENY, SubjectType.ROLE, "super_admin")))
+    pending = seed("Draft plan", uploader=MANAGER)
+    rejected = seed("Rejected plan", uploader=MANAGER)
+    removed = seed("Old plan")
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(rejected.id).reject(ADMIN, datetime.now(UTC)))
+        repository.save(repository.get(removed.id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+
+    with factory() as session:
+        source = DocumentsSource(session)
+        admin = set(source.retrievable_ids(ADMIN))
+        manager = set(source.retrievable_ids(MANAGER))
+
+    assert admin == {corpus[n].id for n in ("finance", "hr", "deny_employee", "no_rules")} | {denied.id}
+    assert not admin & {pending.id, rejected.id, removed.id}
+    # the Manager who uploaded them sees the drafts in the list, never in answers
+    assert not manager & {pending.id, rejected.id}
+    assert manager == {corpus["finance"].id, corpus["deny_employee"].id, denied.id}
 
 
 def test_a_soft_deleted_document_leaves_retrieval_at_once(factory, corpus):

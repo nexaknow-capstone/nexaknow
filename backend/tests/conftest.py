@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from app.ai.adapters.outbound.persistence.models import ChatSessionRecord
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.audit.domain.events import AuditEvent
 from app.documents.adapters.outbound.persistence.models import (
@@ -25,9 +26,12 @@ from app.shared.infrastructure.config import load_environment
 from app.shared.infrastructure.database import create_database_engine
 
 # tests never reach paid or background services, whatever .env holds: set
-# before .env is loaded (variables already set win), so the OpenAI key is
-# empty and the background workers stay off; tests inject test doubles
+# before .env is loaded (variables already set win), so the provider is
+# OpenAI with an empty key, the Gemini key is empty too,
+# and the background workers stay off; tests inject test doubles
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["AI_PROVIDER"] = "openai"
+os.environ["GEMINI_API_KEY"] = ""
 os.environ["KNOWLEDGE_INDEXING_ENABLED"] = "false"
 os.environ["DOCUMENT_PURGE_WORKER_ENABLED"] = "false"
 
@@ -80,7 +84,7 @@ SEEDED_USERS = (
 
 
 # seeds the migrated test database, runs the real app against it, and
-# afterwards removes all documents, audit events, users and
+# afterwards removes all conversations, documents, audit events, users and
 # authentication overrides
 @pytest.fixture
 def client(migrated_engine, monkeypatch):
@@ -96,7 +100,9 @@ def client(migrated_engine, monkeypatch):
 
     app.dependency_overrides.clear()
     with Session(migrated_engine) as session:
-        # chunks, index states and deletion requests cascade with documents
+        # messages cascade with their conversation; chunks, index states and
+        # deletion requests with their document
+        session.execute(delete(ChatSessionRecord))
         session.execute(delete(DocumentAccessRuleRecord))
         session.execute(delete(DocumentRecord))
         session.execute(delete(AuditEventRecord))

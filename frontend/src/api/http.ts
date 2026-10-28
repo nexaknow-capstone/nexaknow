@@ -115,6 +115,20 @@ export function apiDeleteJson(
 }
 
 /**
+ * DELETE without a body, for endpoints that answer 204 No Content (for
+ * example deleting a conversation). Only the status matters; no body is read.
+ */
+export async function apiDelete(
+  path: string,
+  getToken: () => Promise<string | null>
+): Promise<void> {
+  const response = await authorizedFetch(path, getToken, { method: 'DELETE' }, 'application/json')
+  if (!response.ok) {
+    throw new ApiError('http', response.status, `Request failed (${response.status}).`)
+  }
+}
+
+/**
  * GET a file as the signed-in user (a document download). The token is sent
  * in the Authorization header, never in a URL, so it cannot leak through
  * links or history. Returns the bytes and the server's content type.
