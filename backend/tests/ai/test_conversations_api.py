@@ -295,7 +295,9 @@ def test_an_unknown_conversation_is_not_found(client, sign_in_as, model, corpus)
     assert client.delete(f"/ai/conversations/{uuid4()}").status_code == 404
 
 
-def test_conversation_endpoints_need_a_signed_in_provisioned_user(client, sign_in_as):
+def test_conversation_endpoints_need_a_signed_in_provisioned_user(client, sign_in_as, monkeypatch):
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_fake")
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "http://localhost:5173")
     assert client.get("/ai/conversations").status_code == 401
     sign_in_as("user_not_provisioned")
     assert client.get("/ai/conversations").status_code == 403

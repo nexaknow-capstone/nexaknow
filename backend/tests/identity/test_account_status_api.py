@@ -200,7 +200,9 @@ def test_the_user_list_shows_who_is_disabled(client, sign_in_as):
     }
 
 
-def test_an_unauthenticated_request_is_refused_before_any_lookup(client):
+def test_an_unauthenticated_request_is_refused_before_any_lookup(client, monkeypatch):
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_fake")
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "http://localhost:5173")
     assert set_status(client, "user_employee", False).status_code == 401
 
 
