@@ -38,6 +38,14 @@ class AccessRule:
     subject_value: str
 
     def __post_init__(self) -> None:
+        # Identity stores departments lowercase and trimmed
+        # (identity/domain/users.py), so rules must agree: a rule written
+        # "Finance" never matches the department "finance", and a DENY that
+        # never matches fails open
+        if self.subject_type is SubjectType.DEPARTMENT:
+            object.__setattr__(
+                self, "subject_value", self.subject_value.strip().lower()
+            )
         if not self.subject_value:
             raise ValueError("Access rules need a subject")
         if self.subject_type is SubjectType.ROLE:
