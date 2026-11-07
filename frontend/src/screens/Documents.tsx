@@ -21,6 +21,7 @@ import {
   formatDate,
   formatSize,
   type LoadProblem,
+  formatDepartment,
 } from './documentDisplay'
 
 /**
@@ -215,7 +216,7 @@ export function Documents() {
                       <span className="sr-only"> — view details</span>
                     </button>
                   </td>
-                  <td className="py-2 pr-4 text-muted">{d.owningDepartment}</td>
+                  <td className="py-2 pr-4 text-muted">{formatDepartment(d.owningDepartment)}</td>
                   <td className={`py-2 pr-4 ${STATUS_STYLES[d.status]}`}>
                     {STATUS_LABELS[d.status]}
                     {d.deletionRequest && (
@@ -276,7 +277,7 @@ export function Documents() {
             <h3 id="doc-title" className="font-semibold">{selected.filename}</h3>
 
             <dl className="mt-3 flex flex-col gap-2 text-sm">
-              <Detail label="Department">{selected.owningDepartment}</Detail>
+              <Detail label="Department">{formatDepartment(selected.owningDepartment)}</Detail>
               <Detail label="Status">{STATUS_LABELS[selected.status]}</Detail>
               <Detail label="Type">{selected.contentType}</Detail>
               <Detail label="Size">{formatSize(selected.sizeBytes)}</Detail>

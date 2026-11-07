@@ -37,7 +37,7 @@ describe('Documents screen', () => {
     expect(rows).toHaveLength(4) // header + 3 documents
     const handbook = within(rows[1])
     expect(handbook.getByText('Handbook.docx')).toBeInTheDocument()
-    expect(handbook.getByText('finance')).toBeInTheDocument()
+    expect(handbook.getByText('Finance')).toBeInTheDocument()
     expect(handbook.getByText('Approved')).toBeInTheDocument()
     expect(handbook.getByText('3.0 MB')).toBeInTheDocument()
     expect(handbook.getByText('15 Oct 2026')).toBeInTheDocument()

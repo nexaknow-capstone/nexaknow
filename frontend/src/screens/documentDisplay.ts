@@ -216,3 +216,18 @@ export function formatDateTime(iso: string | null): string {
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   })
 }
+
+/** How a department reads on screen. Administrators type departments freely,
+ *  so unlike ROLE_LABELS and STATUS_LABELS this cannot be a lookup table: the
+ *  stored id stays lowercase and each word is capitalised for display. */
+const DEPARTMENT_ACRONYMS = new Set(['it', 'hr', 'qa', 'pr', 'ict', 'rd'])
+
+export function formatDepartment(raw: string | null | undefined): string {
+  return normalizeDepartment(raw ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) =>
+      DEPARTMENT_ACRONYMS.has(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1),
+    )
+    .join(' ')
+}
