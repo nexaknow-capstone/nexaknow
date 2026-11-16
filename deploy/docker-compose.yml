@@ -10,6 +10,16 @@ x-backend-env: &backend-env
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   CLAMAV_HOST: clamav
   DOCUMENT_STORAGE_DIR: /var/nexaknow/documents
+  AI_PROVIDER: gemini
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_CHAT_MODEL: gemini-3.5-flash-lite
+  GEMINI_EMBEDDING_MODEL: gemini-embedding-2
+  GEMINI_REASONING_EFFORT: minimal
+  KNOWLEDGE_INDEXING_ENABLED: "true"
+  KNOWLEDGE_INDEXING_INTERVAL_SECONDS: "60"
+  AI_QUESTIONS_PER_HOUR: "20"
+  DOCUMENT_RETENTION_DAYS: "30"
+  DOCUMENT_PURGE_WORKER_ENABLED: "false"
 
 services:
   postgres:
