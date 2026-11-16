@@ -4,7 +4,7 @@
 variable "enable_edge" {
   description = "Create the ALB, WAF and nexaknow.com record"
   type        = bool
-  default     = false
+  default     = true
 }
 
 locals {
