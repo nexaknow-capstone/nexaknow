@@ -16,8 +16,10 @@ get_param() {
 POSTGRES_PASSWORD="$(get_param db_password)"
 CLERK_SECRET_KEY="$(get_param clerk_secret_key)"
 OPENAI_API_KEY="$(get_param openai_api_key)"
+GEMINI_API_KEY="$(get_param gemini_api_key 2>/dev/null || true)"
+if [ -z "$GEMINI_API_KEY" ]; then echo "WARNING: gemini_api_key missing in Parameter Store; Copilot will not answer" >&2; fi
 GRAFANA_ADMIN_PASSWORD="$(get_param grafana_admin_password)"
-export POSTGRES_PASSWORD CLERK_SECRET_KEY OPENAI_API_KEY GRAFANA_ADMIN_PASSWORD
+export POSTGRES_PASSWORD CLERK_SECRET_KEY OPENAI_API_KEY GEMINI_API_KEY GRAFANA_ADMIN_PASSWORD
 
 # Stop here if a secret came back empty
 for v in POSTGRES_PASSWORD CLERK_SECRET_KEY GRAFANA_ADMIN_PASSWORD; do
