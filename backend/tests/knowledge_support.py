@@ -13,6 +13,8 @@ from app.knowledge.application.ports import EmbeddingsUnavailable
 # sharing words are similar and unrelated texts are not
 class FakeEmbeddings:
     dimensions = EMBEDDING_DIMENSIONS
+    # bag-of-words similarities are low: the original threshold suits them
+    min_similarity = 0.30
 
     def __init__(self, fail: bool = False):
         self.fail = fail

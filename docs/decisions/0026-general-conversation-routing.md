@@ -1,7 +1,9 @@
 # 0026. General conversation alongside document-grounded answers
 
-- **Status:** Accepted for implementation (requested by Martin, 2026-10-26).
-  The amendment to specification decisions 42 and 44 below is pending
+- **Status:** Superseded by 0028 (accepted 2026-11-28): the router and the
+  separate general path are replaced by one answering path. Previously
+  accepted for implementation (requested by Martin, 2026-10-26). The
+  amendment to specification decisions 42 and 44 below is still pending
   approval.
 - **Date:** 2026-10-26
 

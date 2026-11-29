@@ -1,3 +1,4 @@
+import re
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select, text
@@ -18,6 +19,29 @@ from app.knowledge.domain.chunks import IndexProblem, IndexState
 # reciprocal rank fusion constant (the usual 60): a chunk ranked well by
 # either search, or by both, rises to the top
 RRF_K = 60
+
+_TOKEN = re.compile(r"[^\W_]+(?:[-.,][^\W_]+)*")
+
+
+# the full-text side of hybrid search looks only for the exact codes and
+# long numbers in a question ("STOCK-DELTA-6419", "AF-02-14", "6419"), each
+# as an exact phrase, joined with OR. Embeddings are weakest at exact codes;
+# ordinary words are left to the semantic search, since requiring every word
+# of a whole question almost never matches. A number written with
+# separators ("10,000") is left out: the index splits it into groups such as
+# "000" that would match unrelated amounts. Empty when there are none
+def keyword_query(question: str) -> str:
+    terms: list[str] = []
+    for token in _TOKEN.findall(question):
+        digits = any(ch.isdigit() for ch in token)
+        letters = any(ch.isalpha() for ch in token)
+        separated = "," in token or "." in token
+        is_code = not separated and (
+            (digits and (letters or len(token) >= 3)) or ("-" in token and token.isupper())
+        )
+        if is_code and token not in terms:
+            terms.append(token)
+    return " OR ".join(f'"{term}"' for term in terms)
 
 
 def _to_status(record: DocumentIndexStateRecord) -> IndexStatus:
@@ -75,8 +99,9 @@ class SqlAlchemyKnowledgeRepository:
         self._session.flush()
 
     # hybrid retrieval (specification §8): the nearest chunks by cosine
-    # distance and the best full-text matches, each limited to `limit`,
-    # fused by reciprocal rank. Only chunks of the given, already
+    # distance and the best full-text matches of the question's codes
+    # (keyword_query), each limited to `limit`, fused by reciprocal rank.
+    # Only chunks of the given, already
     # authorized documents are searched, and the join re-checks in SQL that
     # each document is still approved and not deleted, so a document deleted
     # a moment ago can never be returned
@@ -107,10 +132,11 @@ class SqlAlchemyKnowledgeRepository:
                 txt AS (
                     SELECT id,
                            row_number() OVER (
-                               ORDER BY ts_rank(content_tsv, plainto_tsquery('simple', :query)) DESC
+                               ORDER BY ts_rank(content_tsv, websearch_to_tsquery('simple', :query)) DESC
                            ) AS rank
                     FROM allowed
-                    WHERE content_tsv @@ plainto_tsquery('simple', :query)
+                    WHERE CAST(:query AS text) <> ''
+                      AND content_tsv @@ websearch_to_tsquery('simple', :query)
                     LIMIT :limit
                 )
                 SELECT c.document_id, c.position, c.content, c.location,
@@ -128,7 +154,7 @@ class SqlAlchemyKnowledgeRepository:
             {
                 "ids": list(document_ids),
                 "embedding": to_vector_literal(query_embedding),
-                "query": query_text,
+                "query": keyword_query(query_text),
                 "limit": limit,
                 "k": RRF_K,
             },

@@ -19,13 +19,19 @@ class Speaker(Enum):
     ASSISTANT = "assistant"
 
 
-# which document an answer cited, never the document's text (decision 60:
-# enough to hide the answer once that document is no longer accessible)
+# a document behind an answer, never the document's text (decision 60:
+# enough to hide the answer once that document is no longer accessible).
+# cited: the answer cites it and it is shown as a source; otherwise the
+# model was only given it (docs/decisions/0029). Records written before the
+# flag existed hold a grounded answer's cited documents, or the documents
+# given to an answer that is not grounded, which is never shown with
+# sources; a missing flag means cited
 @dataclass(frozen=True)
 class SourceRef:
     number: int
     document_id: UUID
     location: str | None
+    cited: bool = True
 
 
 @dataclass(frozen=True)
@@ -42,23 +48,33 @@ class Message:
     position: int
     speaker: Speaker
     text: str
-    # assistant messages only: whether the answer was grounded, and its
-    # sources. None on an assistant message marks a general answer
-    # (docs/decisions/0026): from the chat model, without documents
+    # assistant messages only: whether the answer was grounded, and the
+    # documents behind it: every source the model was given, the cited ones
+    # marked (docs/decisions/0029); only cited sources of a grounded answer
+    # are shown. None marks a general answer
     grounded: bool | None = None
     sources: tuple[SourceRef, ...] = ()
+    # documents behind the earlier answers sent to the model with this one,
+    # whose text may carry them on (docs/decisions/0030); never numbered,
+    # cited or shown
+    inherited: frozenset[UUID] = frozenset()
 
     @property
     def is_general_answer(self) -> bool:
         return self.speaker is Speaker.ASSISTANT and self.grounded is None
 
-    # an assistant answer stays visible only while every document it cited
-    # is still one the reader may retrieve; questions are the reader's own
-    # text and always stay visible
+    # every document the answer may draw on: its own sources and what it
+    # inherited
+    @property
+    def dependencies(self) -> frozenset[UUID]:
+        return frozenset(source.document_id for source in self.sources) | self.inherited
+
+    # an assistant answer stays visible only while every document behind it,
+    # cited, only given to the model or inherited, is still one the reader
+    # may retrieve; questions are the reader's own text and always stay
+    # visible
     def visible_to(self, accessible: set[UUID]) -> bool:
-        return self.speaker is Speaker.USER or all(
-            source.document_id in accessible for source in self.sources
-        )
+        return self.speaker is Speaker.USER or self.dependencies <= accessible
 
 
 def title_from(question: str) -> str:
@@ -74,14 +90,22 @@ def history_for_model(messages: list[Message], accessible: set[UUID]) -> list[Me
     return _recent([m for m in messages if m.visible_to(accessible)])
 
 
-# the earlier turns a general answer may carry (docs/decisions/0026): the
-# user's own messages and earlier general answers only. Answers from the
-# document path are left out, so no document content reaches a reply that
-# is not checked against sources
-def general_history(messages: list[Message]) -> list[Message]:
-    return _recent([m for m in messages if m.speaker is Speaker.USER or m.is_general_answer])
+# what an answer inherits from the history sent with it: every dependency of
+# each assistant message in it, its own inherited ones included, so they
+# pass on from answer to answer (docs/decisions/0030). Questions pass on
+# nothing
+def inherited_from(history: list[Message]) -> frozenset[UUID]:
+    return frozenset(
+        document
+        for message in history
+        if message.speaker is Speaker.ASSISTANT
+        for document in message.dependencies
+    )
 
 
+# the newest turns without a gap: once a message does not fit the budget,
+# older ones are left out even if they would fit, so a question never loses
+# its answer and the latest question is the one that steers the search
 def _recent(messages: list[Message]) -> list[Message]:
     chosen: list[Message] = []
     used = 0

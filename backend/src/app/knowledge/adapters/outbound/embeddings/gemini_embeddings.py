@@ -65,6 +65,11 @@ def _checked(values: object) -> list[float]:
 # key, the request or the text
 class GeminiEmbeddings:
     dimensions = EMBEDDING_DIMENSIONS
+    # provisional (docs/decisions/0028): calibrated for gemini-embedding-2 on
+    # a small synthetic set (24 questions, 3 documents), where unrelated
+    # questions scored up to 0.64 and the weakest relevant fact 0.66. To be
+    # reassessed with a broader evaluation set
+    min_similarity = 0.60
 
     def __init__(
         self,

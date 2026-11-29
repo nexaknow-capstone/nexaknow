@@ -1,8 +1,15 @@
 FROM python:3.13-slim
 
+# security update not yet in the base image: CVE-2026-124851 (DSA-6657-1).
+# Upgrades only this already-installed package from trixie-security; a
+# no-op once the base image ships the fix
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-# psycopg[binary] ships its own libpq, so no apt packages are needed.
+# psycopg[binary] ships its own libpq, so no extra apt packages are installed.
 
 COPY pyproject.toml .
 COPY src ./src

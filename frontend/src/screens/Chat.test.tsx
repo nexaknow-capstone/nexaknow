@@ -256,11 +256,11 @@ describe('Chat', () => {
     expect(screen.getByText('General answer · not from your documents')).toBeInTheDocument()
   })
 
-  it('tells people to ask general questions separately', async () => {
+  it('explains that general answers are marked as not coming from the documents', async () => {
     backend(available)
 
     renderSignedIn(<Chat />, { user: EMPLOYEE })
 
-    expect(await screen.findByText(/Ask general questions separately/)).toBeInTheDocument()
+    expect(await screen.findByText(/General questions get a general answer, marked/)).toBeInTheDocument()
   })
 })

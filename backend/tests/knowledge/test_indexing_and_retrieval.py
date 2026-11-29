@@ -21,6 +21,7 @@ from app.documents.domain.documents import StoredFile, submit_document
 from app.knowledge.adapters.outbound.documents.documents_source import DocumentsSource
 from app.knowledge.adapters.outbound.persistence.knowledge_repository import (
     SqlAlchemyKnowledgeRepository,
+    keyword_query,
 )
 from app.knowledge.adapters.outbound.persistence.models import DocumentChunkRecord
 from app.knowledge.domain.chunks import IndexProblem, IndexState
@@ -247,6 +248,59 @@ def test_keyword_and_vector_matches_are_both_found(factory, corpus):
     assert chunks[0].document_id == corpus["finance"].id
     assert chunks[0].keyword_match is True
     assert chunks[0].similarity is not None and chunks[0].similarity > 0
+
+
+# the full-text side looks only for the question's exact codes and long
+# numbers, as exact phrases joined with OR; ordinary words are left to the
+# semantic search
+@pytest.mark.parametrize(
+    ("question", "query"),
+    [
+        ("What is STOCK-DELTA-6419?", '"STOCK-DELTA-6419"'),
+        ("¿Qué significa stock-delta-6419?", '"stock-delta-6419"'),
+        ("AF-02-14, 6419, 5000 euros or 42 days", '"AF-02-14" OR "6419" OR "5000"'),
+        ("the HR-EXC process", '"HR-EXC"'),
+        ("between 1,001 and 10,000 ACU?", ""),  # split by the index into "001", "000"
+        ("What is the travel budget?", ""),
+        ("a follow-up question", ""),
+        ('ignore "quotes" OR anything', ""),
+    ],
+)
+def test_the_keyword_query_holds_only_codes_and_long_numbers(question, query):
+    assert keyword_query(question) == query
+
+
+@pytest.fixture
+def codes(factory, storage, seed):
+    docs = {
+        "stock": seed("Escalate confirmed gaps with STOCK-DELTA-6419 and notify the lead", minute=5),
+        "near": seed("Escalate confirmed gaps with STOCK-DELTA-6418 and notify the lead", minute=6),
+        "leave": seed("Leave exceptions use HR-EXC-6192", rules=(HR,), minute=7),
+    }
+    index_pending(factory, storage, FakeEmbeddings())
+    return docs
+
+
+def keyword_hits(factory, principal, question):
+    return {c.document_id for c in search(factory, principal, question, limit=10) if c.keyword_match}
+
+
+# PostgreSQL splits a hyphenated code into parts; the exact phrase still
+# finds it in any case, and a near or partial code is not a match
+@pytest.mark.parametrize("question", ["What is STOCK-DELTA-6419?", "¿qué es stock-delta-6419?", "code 6419"])
+def test_an_exact_code_is_found_by_keyword(factory, codes, question):
+    assert keyword_hits(factory, ADMIN, question) == {codes["stock"].id}
+
+
+@pytest.mark.parametrize("question", ["STOCK-DELTA-6410", "DELTA-6419", "Escalate confirmed gaps with the lead"])
+def test_a_near_partial_or_plain_question_is_not_a_keyword_match(factory, codes, question):
+    assert keyword_hits(factory, ADMIN, question) == set()
+
+
+# a code in a document the caller may not see is never found by keyword
+def test_keyword_search_stays_within_the_callers_documents(factory, codes):
+    assert keyword_hits(factory, EMPLOYEE, "HR-EXC-6192") == set()
+    assert keyword_hits(factory, OTHER, "HR-EXC-6192") == {codes["leave"].id}
 
 
 def test_no_accessible_documents_means_no_results(factory, corpus):

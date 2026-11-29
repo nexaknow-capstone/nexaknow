@@ -70,6 +70,19 @@ def test_gemini_selects_both_gemini_adapters(env):
     assert copilot_configured() and embeddings_configured()
 
 
+# each provider brings its own evidence threshold (docs/decisions/0028):
+# Gemini's is provisional, calibrated on a small synthetic set; OpenAI's is
+# the original, uncalibrated 0.30
+@pytest.mark.parametrize(
+    ("settings", "threshold"),
+    [(GEMINI, 0.60), ({"OPENAI_API_KEY": SECRET}, 0.30), ({}, 0.30)],
+)
+def test_each_provider_brings_its_own_similarity_threshold(env, settings, threshold):
+    env(**settings)
+
+    assert build_embeddings().min_similarity == threshold
+
+
 def test_gemini_ignores_the_openai_key_and_vice_versa(env):
     # an OpenAI key never makes Gemini configured, and the other way round
     env(AI_PROVIDER="gemini", OPENAI_API_KEY=SECRET, OPENAI_CHAT_MODEL="gpt-model")

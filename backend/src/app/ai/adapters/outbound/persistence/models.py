@@ -22,8 +22,15 @@ class ChatSessionRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-# sources holds [{"number", "document_id", "location"}] for an answer: which
-# documents it cited, never their text
+# sources holds [{"number", "document_id", "location", "cited"}] for an
+# answer: every document the model was given, the ones it cited marked
+# (docs/decisions/0029), never their text. Entries written before "cited"
+# existed are read as cited: they hold a grounded answer's cited documents,
+# or the documents given to an answer that is not grounded, which is never
+# shown with sources. After them come
+# {"kind": "inherited", "document_id"} entries: documents behind the earlier
+# answers sent to the model with it, never numbered or shown
+# (docs/decisions/0030)
 class ChatMessageRecord(Base):
     __tablename__ = "chat_messages"
 

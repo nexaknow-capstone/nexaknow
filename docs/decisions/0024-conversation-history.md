@@ -1,7 +1,16 @@
 # 0024. Conversation history
 
 - **Status:** Accepted (storing cited document ids approved by Martin,
-  2026-10-26)
+  2026-10-26). Superseded in part by 0028: an answer that is not grounded
+  also stores, never shown, the documents it was given and is hidden once
+  any of them is no longer retrievable; a follow-up is searched both alone
+  and after the previous question, with codes from the new question only.
+  Superseded in part by 0029: every answer stores every document the model
+  was given, the cited ones marked, and is hidden once any of them is no
+  longer retrievable; only cited documents are shown.
+  Superseded in part by 0030: an answer is also hidden once a document
+  behind an earlier answer sent to the model with it is no longer
+  retrievable
 - **Date:** 2026-10-26
 
 ## Context
