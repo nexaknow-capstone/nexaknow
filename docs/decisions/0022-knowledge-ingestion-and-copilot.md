@@ -1,7 +1,11 @@
 # 0022. Knowledge ingestion, retrieval and the Copilot
 
 - **Status:** Accepted (provider and dependencies approved by Martin,
-  2026-10-25)
+  2026-10-25). Superseded in part by 0027 (which documents the Copilot may
+  retrieve) and 0028 (answers: the model is called even without evidence,
+  the evidence threshold belongs to the embedding provider, keyword search
+  looks for codes only, a citation to a source that was not provided
+  refuses the whole answer, and every reply is checked before it is shown)
 - **Date:** 2026-10-25
 
 ## Context

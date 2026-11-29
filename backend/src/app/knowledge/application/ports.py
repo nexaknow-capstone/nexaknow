@@ -24,9 +24,13 @@ class TextExtractor(Protocol):
 # provider abstraction; docs/decisions/0022). One vector per text, all of
 # `dimensions` length. embed is for document chunks and embed_query for a
 # search question: some providers embed the two differently (0025), but
-# both always use the same model and vector size
+# both always use the same model and vector size. min_similarity is the
+# cosine similarity a chunk needs to count as evidence: each model has its
+# own similarity scale, so the value belongs to the provider
+# (docs/decisions/0028)
 class EmbeddingProvider(Protocol):
     dimensions: int
+    min_similarity: float
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 

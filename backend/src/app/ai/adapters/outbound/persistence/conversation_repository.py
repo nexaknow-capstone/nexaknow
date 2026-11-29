@@ -18,17 +18,37 @@ def _to_conversation(record: ChatSessionRecord) -> Conversation:
     )
 
 
+INHERITED = "inherited"
+
+
+# an entry without "kind" is a numbered source; one with any kind is a
+# dependency only (docs/decisions/0030), so an unknown kind is still checked
+# for access and never shown as a source
 def _to_message(record: ChatMessageRecord) -> Message:
+    numbered = [s for s in record.sources if "kind" not in s]
     return Message(
         position=record.position,
         speaker=Speaker(record.speaker),
         text=record.content,
         grounded=record.grounded,
+        # an entry written before the cited flag is read as cited: a grounded
+        # answer's entries were its cited documents, and an answer that is not
+        # grounded is never shown with sources (docs/decisions/0029)
         sources=tuple(
-            SourceRef(int(s["number"]), UUID(s["document_id"]), s.get("location"))
-            for s in record.sources
+            SourceRef(int(s["number"]), UUID(s["document_id"]), s.get("location"), bool(s.get("cited", True)))
+            for s in numbered
         ),
+        inherited=frozenset(UUID(s["document_id"]) for s in record.sources if "kind" in s),
     )
+
+
+def _to_entries(message: Message) -> list[dict]:
+    numbered = [
+        {"number": s.number, "document_id": str(s.document_id), "location": s.location, "cited": s.cited}
+        for s in message.sources
+    ]
+    inherited = [{"kind": INHERITED, "document_id": d} for d in sorted(str(d) for d in message.inherited)]
+    return numbered + inherited
 
 
 # implements the ConversationRepository port with SQLAlchemy; it never
@@ -82,10 +102,7 @@ class SqlAlchemyConversationRepository:
                 speaker=message.speaker.value,
                 content=message.text,
                 grounded=message.grounded,
-                sources=[
-                    {"number": s.number, "document_id": str(s.document_id), "location": s.location}
-                    for s in message.sources
-                ],
+                sources=_to_entries(message),
                 created_at=at,
             )
         )

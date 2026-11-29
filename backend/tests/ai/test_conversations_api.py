@@ -1,5 +1,6 @@
+import re
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select, update
@@ -12,8 +13,9 @@ from app.ai.adapters.inbound.api import (
     get_question_limiter,
 )
 from app.ai.adapters.outbound.persistence.models import ChatMessageRecord, ChatSessionRecord
-from app.ai.application.general_answer import GENERAL_SYSTEM_PROMPT
+from app.ai.application.ask_question import SYSTEM_PROMPT
 from app.ai.application.ports import ChatUnavailable
+from app.ai.domain.conversations import HISTORY_CHAR_BUDGET
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
 from app.documents.adapters.outbound.persistence.document_repository import (
     SqlAlchemyDocumentRepository,
@@ -35,12 +37,13 @@ from app.shared.infrastructure.database import create_session_factory
 from app.shared.infrastructure.rate_limit import SlidingWindowLimiter
 from knowledge_support import FakeEmbeddings
 
-# conversation history (docs/decisions/0024) and message routing (0026) on
-# the real app and nexaknow_test (fixtures client and sign_in_as from
-# tests/conftest.py). The chat model is a test double that repeats the
-# document's secret marker in its document answers, so the tests can prove
-# whether an earlier answer's content reaches the model again; it answers
-# general messages with a greeting carrying a stray citation marker
+# conversation history (docs/decisions/0024) and the single answering path
+# (0028) on the real app and nexaknow_test (fixtures client and sign_in_as
+# from tests/conftest.py). The chat model is a test double standing in for
+# the model's own judgement: the messages in GENERAL_MESSAGES are general
+# and get a greeting with a stray citation marker; any other message is
+# answered from the first source, repeating its secret marker so the tests
+# can prove which document content reaches the model, or is not found
 
 ADMIN = Principal("user_admin", ActorRole.SUPER_ADMIN, "it")
 FINANCE = AccessRule(RuleEffect.ALLOW, SubjectType.DEPARTMENT, "finance")
@@ -49,6 +52,11 @@ START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 
 
 GREETING = "¡Hola! Soy NexaKnow. ¿En qué puedo ayudarte?"
+NOT_FOUND = "No encontré eso en los documentos a los que tienes acceso."
+GENERAL_MESSAGES = {
+    "Hola", "Gracias", "Explain what RAG is", "¿Cuál es la capital de Australia?",
+    "Give me information about operational processes", "travel budget explained",
+}
 
 
 class EchoingModel:
@@ -56,6 +64,8 @@ class EchoingModel:
         self.prompts = []
         self.systems = []
         self.fail = False
+        # a fixed reply, when a test needs one whatever the sources
+        self.reply = None
         # one embedder for every request, so tests can count its calls
         self.embeddings = FakeEmbeddings()
 
@@ -64,9 +74,15 @@ class EchoingModel:
             raise ChatUnavailable()
         self.prompts.append(user)
         self.systems.append(system)
-        if system == GENERAL_SYSTEM_PROMPT:
-            return GREETING + " [2]"
-        return "The travel budget is FINANCE-SECRET 5000 euros [1]."
+        if self.reply is not None:
+            return self.reply
+        question = user.split("Question: ", 1)[1].split("\n\nSources:", 1)[0]
+        if question in GENERAL_MESSAGES:
+            return f"GENERAL\n{GREETING} [2]"
+        fact = re.search(r"\b([A-Z]+-SECRET) travel budget is (\d+) euros", user.split("\n\nSources:", 1)[1])
+        if fact:
+            return f"DOCUMENTS\nThe travel budget is {fact.group(1)} {fact.group(2)} euros [1]."
+        return f"NOT_FOUND\n{NOT_FOUND}"
 
 
 @pytest.fixture
@@ -303,75 +319,105 @@ def test_conversation_endpoints_need_a_signed_in_provisioned_user(client, sign_i
     assert client.get("/ai/conversations").status_code == 403
 
 
-# message routing (docs/decisions/0026)
+# one answering path for every message (docs/decisions/0028)
 
 
-@pytest.mark.parametrize("message", ["Hola", "Explain what RAG is", "Help me understand how to use NexaKnow"])
-def test_general_messages_get_a_natural_reply_without_embeddings_or_retrieval(
+@pytest.mark.parametrize("message", ["Hola", "Explain what RAG is", "¿Cuál es la capital de Australia?"])
+def test_general_messages_get_a_natural_reply_without_sources(
     client, sign_in_as, model, corpus, migrated_engine, message
 ):
     sign_in_as("user_employee")
 
-    response = ask(client, message)
+    body = ask(client, message).json()
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["mode"] == "general"
-    assert body["answer"] == GREETING  # the stray [2] is removed
+    assert (body["mode"], body["answer"]) == ("general", GREETING)  # the stray [2] is removed
     assert (body["grounded"], body["sources"]) == (False, [])
-    assert model.embeddings.calls == 0  # nothing embedded, nothing retrieved
-    assert model.systems == [GENERAL_SYSTEM_PROMPT]
-    # no document text can reach a general prompt
+    # one model call, with the one prompt; nothing relevant, so no document text
+    assert model.systems == [SYSTEM_PROMPT]
+    assert model.prompts[0].endswith("Sources:\n(none found)")
     assert "SECRET" not in model.prompts[0]
     assert ("user_employee", "ai.ask", "success") in events(migrated_engine)
 
 
-def test_a_greeting_with_an_enterprise_question_takes_the_document_path(
-    client, sign_in_as, model, corpus
-):
+# however the question is phrased, an organization question is answered
+# from the caller's documents and cited
+@pytest.mark.parametrize(
+    "question", ["What is the travel budget?", "travel budget please", "Hola, ¿cuál es el travel budget?"]
+)
+def test_an_organization_question_is_answered_from_cited_documents(client, sign_in_as, model, corpus, question):
     sign_in_as("user_employee")
 
-    body = ask(client, "Hola, ¿cuál es nuestro presupuesto?").json()
+    body = ask(client, question).json()
 
-    assert body["mode"] == "documents"
-    # embedded as a search question and looked up in the documents
-    assert model.embeddings.queries == ["Hola, ¿cuál es nuestro presupuesto?"]
-    assert GENERAL_SYSTEM_PROMPT not in model.systems
-    # the English test documents do not answer it: refused, never answered generally
-    assert (body["grounded"], body["sources"]) == (False, [])
-    assert body["answer"].startswith("I could not find enough information")
+    assert (body["mode"], body["grounded"]) == ("documents", True)
+    assert body["answer"] == "The travel budget is FINANCE-SECRET 5000 euros [1]."
+    assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
+    assert model.embeddings.queries == [question]
 
 
-def test_an_enterprise_question_without_evidence_is_still_refused(client, sign_in_as, model, corpus):
+# without evidence the model says so in the user's language; no document
+# text was sent and nothing is shown as sourced
+def test_an_organization_question_without_evidence_is_refused(client, sign_in_as, model, corpus):
     sign_in_as("user_employee")
 
-    body = ask(client, "What is our parental leave policy in Peru?").json()
+    body = ask(client, "¿Cuál es nuestra política de permisos parentales en Perú?").json()
 
-    assert body["mode"] == "documents"
-    assert (body["grounded"], body["sources"]) == (False, [])
-    assert body["answer"].startswith("I could not find enough information")
-    assert model.prompts == []  # no evidence: the model is never called
+    assert (body["mode"], body["grounded"], body["sources"]) == ("documents", False, [])
+    assert body["answer"] == NOT_FOUND
+    assert model.prompts[0].endswith("Sources:\n(none found)")
 
 
-def test_a_general_reply_never_carries_earlier_document_answers(client, sign_in_as, model, corpus):
+MIXED = "Explain travel budgets generally, and what is our travel budget?"
+
+
+# a message that needs general knowledge and the documents is one answer,
+# grounded in the cited document
+def test_a_mixed_message_is_one_grounded_answer(client, sign_in_as, model, corpus, migrated_engine):
     sign_in_as("user_employee")
-    conversation_id = ask(client).json()["conversation_id"]  # a document answer with FINANCE-SECRET
 
-    body = ask(client, "Gracias", conversation_id).json()
+    body = ask(client, MIXED).json()
 
-    assert body["mode"] == "general"
-    general_prompt = model.prompts[-1]
-    assert "User: What is the travel budget?" in general_prompt  # the user's own words
-    assert "FINANCE-SECRET" not in general_prompt  # never the document answer
+    assert (body["mode"], body["grounded"]) == ("documents", True)
+    assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
+    [prompt] = model.prompts
+    assert f"Question: {MIXED}" in prompt
+    assert stored_messages(migrated_engine) == [(0, "user"), (1, "assistant")]
 
 
-def test_another_departments_documents_never_reach_either_path(client, sign_in_as, model, corpus):
+@pytest.mark.parametrize("follow_up", ["And in dollars?", "¿y en dólares?"])
+def test_a_follow_up_keeps_the_document_context(client, sign_in_as, model, corpus, follow_up):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]  # a document answer
+
+    body = ask(client, follow_up, conversation_id).json()
+
+    assert (body["mode"], body["grounded"]) == ("documents", True)
+    # the earlier question travels with it, so the follow-up is understood
+    assert model.embeddings.queries[-1] == f"What is the travel budget?\n{follow_up}"
+    assert "User: What is the travel budget?" in model.prompts[-1]
+
+
+# switching topic and back within one conversation, in different languages
+def test_topics_and_languages_can_switch_within_a_conversation(client, sign_in_as, model, corpus):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+
+    general = ask(client, "¿Cuál es la capital de Australia?", conversation_id).json()
+    back = ask(client, "travel budget please", conversation_id).json()
+
+    assert general["mode"] == "general"
+    assert (back["mode"], back["grounded"]) == ("documents", True)
+    assert set(model.systems) == {SYSTEM_PROMPT}
+
+
+def test_another_departments_documents_never_reach_the_model(client, sign_in_as, model, corpus):
     sign_in_as("user_other")  # hr: may see only hr.txt
     conversation_id = ask(client, "Hola").json()["conversation_id"]
 
     documents = ask(client, "What is the travel budget?", conversation_id).json()
 
     assert [s["filename"] for s in documents["sources"]] == ["hr.txt"]
+    assert documents["answer"] == "The travel budget is HR-SECRET 3000 euros [1]."
     assert all("FINANCE-SECRET" not in prompt for prompt in model.prompts)
 
 
@@ -392,64 +438,25 @@ def test_a_reopened_conversation_marks_general_answers(client, sign_in_as, model
     assert (messages[1]["text"], messages[1]["grounded"], messages[1]["sources"]) == (GREETING, False, [])
 
 
-def test_general_messages_are_rate_limited_too(client, sign_in_as, model, corpus):
-    app.dependency_overrides[get_question_limiter] = lambda: LIMIT_ONE
-    sign_in_as("user_employee")
-
-    assert ask(client, "Hola").status_code == 200
-    assert ask(client, "Hola").status_code == 429
-
-
-def test_nothing_is_stored_when_the_general_path_is_unavailable(client, sign_in_as, model, corpus, migrated_engine):
-    sign_in_as("user_employee")
-    model.fail = True
-
-    response = ask(client, "Hola")
-
-    assert response.status_code == 503
-    with Session(migrated_engine) as session:
-        assert session.scalars(select(ChatSessionRecord)).all() == []
-    assert ("user_employee", "ai.ask", "failed") in events(migrated_engine)
-
-
-LIMIT_ONE = SlidingWindowLimiter(1, 3600)
-
-
-MIXED = "Explain travel budgets generally, and what is our travel budget?"
-
-
-# a message that also asks about the organization takes only the document
-# path (docs/decisions/0026): one answer, checked and cited, and the general
-# part is never answered from general knowledge
-def test_a_mixed_message_takes_only_the_document_path(client, sign_in_as, model, corpus, migrated_engine):
-    sign_in_as("user_employee")
-
-    response = ask(client, MIXED)
-
-    body = response.json()
-    assert body["mode"] == "documents"
-    assert "general_answer" not in body
-    assert body["grounded"] is True
-    assert [s["filename"] for s in body["sources"]] == ["finance.txt"]
-    # one call, on the document path, with the whole message
-    assert GENERAL_SYSTEM_PROMPT not in model.systems
-    [documents_prompt] = model.prompts
-    assert f"Question: {MIXED}" in documents_prompt
-    assert model.embeddings.queries == [MIXED]
-    # stored as one question and one answer
-    assert stored_messages(migrated_engine) == [(0, "user"), (1, "assistant")]
-
-
-def test_a_mixed_message_without_evidence_is_refused_without_a_general_answer(
-    client, sign_in_as, model, corpus
+# an answer that is not grounded was still written with the documents it was
+# given: they are never shown as its sources, but once one is revoked the
+# answer is hidden and never sent to the model again (decision 60)
+def test_an_answer_given_a_document_is_hidden_once_that_document_is_revoked(
+    client, sign_in_as, model, corpus, migrated_engine
 ):
     sign_in_as("user_employee")
+    first = ask(client, "travel budget explained").json()
+    assert "FINANCE-SECRET" in model.prompts[0]  # relevant, so it was given to the model
+    assert (first["mode"], first["sources"]) == ("general", [])
+    conversation_id = first["conversation_id"]
+    assert client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]["sources"] == []
 
-    body = ask(client, "Explain parental leave generally, and tell me our policy for Peru").json()
+    move_to(migrated_engine, "user_employee", "hr")
+    reply = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+    ask(client, "Gracias", conversation_id)
 
-    assert (body["mode"], body["grounded"], body["sources"]) == ("documents", False, [])
-    assert body["answer"].startswith("I could not find enough information")
-    assert model.prompts == []  # no evidence: no model call at all, so nothing general either
+    assert (reply["hidden"], reply["text"]) == (True, None)
+    assert GREETING not in model.prompts[-1].split("Question:")[0]
 
 
 def test_general_questions_work_without_any_indexed_document(client, sign_in_as, model):
@@ -458,7 +465,7 @@ def test_general_questions_work_without_any_indexed_document(client, sign_in_as,
     body = ask(client, "Give me information about operational processes").json()
 
     assert (body["mode"], body["answer"]) == ("general", GREETING)
-    assert model.embeddings.calls == 0
+    assert model.embeddings.calls == 0  # no authorized documents: nothing to search
 
 
 def test_an_organization_question_without_any_indexed_document_is_refused(client, sign_in_as, model):
@@ -466,28 +473,357 @@ def test_an_organization_question_without_any_indexed_document_is_refused(client
 
     body = ask(client, "What is our inventory procedure?").json()
 
-    assert (body["mode"], body["grounded"], body["sources"]) == ("documents", False, [])
-    assert model.prompts == []  # no evidence, no model call, nothing invented
+    assert (body["mode"], body["grounded"], body["sources"], body["answer"]) == ("documents", False, [], NOT_FOUND)
+    assert model.embeddings.calls == 0
 
 
-@pytest.mark.parametrize("follow_up", ["And in dollars?", "What about hotels?", "Gracias, ¿y para los gerentes?"])
-def test_an_ambiguous_follow_up_keeps_the_document_context(client, sign_in_as, model, corpus, follow_up):
+LIMIT_ONE = SlidingWindowLimiter(1, 3600)
+
+
+def test_every_message_is_rate_limited(client, sign_in_as, model, corpus):
+    app.dependency_overrides[get_question_limiter] = lambda: LIMIT_ONE
     sign_in_as("user_employee")
-    conversation_id = ask(client).json()["conversation_id"]  # a document answer
 
-    body = ask(client, follow_up, conversation_id).json()
-
-    assert body["mode"] == "documents"
-    assert GENERAL_SYSTEM_PROMPT not in model.systems
-    # the earlier question travels with it, so the follow-up is understood
-    assert model.embeddings.queries[-1] == f"What is the travel budget?\n{follow_up}"
+    assert ask(client, "Hola").status_code == 200
+    assert ask(client, "Hola").status_code == 429
 
 
-def test_a_new_general_request_after_a_document_answer_is_general(client, sign_in_as, model, corpus):
+# every document given to the model is stored with the answer, the cited
+# ones marked (docs/decisions/0029). The Super Admin is given both the
+# finance and the hr document for the travel budget; the test model cites
+# only [1], so one is cited and the other only given
+def stored_documents(engine) -> list[tuple]:
+    with Session(engine) as session:
+        record = session.scalars(
+            select(ChatMessageRecord).where(ChatMessageRecord.speaker == "assistant")
+            .order_by(ChatMessageRecord.position.desc())
+        ).first()
+        return [(s["document_id"], s["cited"]) for s in record.sources]
+
+
+def soft_delete(engine, document_id):
+    with Session(engine) as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(document_id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+
+
+def test_a_grounded_answer_stores_every_document_it_was_given_with_its_cited_flag(
+    client, sign_in_as, model, corpus, migrated_engine
+):
+    sign_in_as("user_admin")
+
+    body = ask(client).json()
+
+    assert body["grounded"] is True
+    stored = stored_documents(migrated_engine)
+    assert {document for document, _ in stored} == {str(corpus["finance"].id), str(corpus["hr"].id)}
+    [cited] = [document for document, flag in stored if flag]
+    assert [s["document_id"] for s in body["sources"]] == [cited]  # shown: the cited one only
+
+
+@pytest.mark.parametrize("revoked", ["cited", "uncited"])
+def test_revoking_any_document_the_answer_was_given_hides_it(
+    client, sign_in_as, model, corpus, migrated_engine, revoked
+):
+    sign_in_as("user_admin")
+    conversation_id = ask(client).json()["conversation_id"]
+    [target] = [UUID(document) for document, flag in stored_documents(migrated_engine) if flag is (revoked == "cited")]
+    soft_delete(migrated_engine, target)
+
+    reply = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+    ask(client, "And in dollars?", conversation_id)
+
+    assert (reply["hidden"], reply["text"], reply["sources"]) == (True, None, [])
+    # the hidden answer is never sent to the model again
+    assert "SECRET" not in model.prompts[-1].split("Question:")[0]
+
+
+def test_revoking_an_unrelated_document_leaves_the_answer_visible(
+    client, sign_in_as, model, corpus, migrated_engine, tmp_path
+):
+    storage = LocalDocumentStorage(tmp_path / "documents")
+    body = b"Visitor parking rules"
+    file = StoredFile("parking.txt", "text/plain", len(body), "b" * 64, storage.put(body))
+    unrelated = submit_document(ADMIN, uuid4(), file, "finance", (FINANCE,), START + timedelta(minutes=5))
+    factory = create_session_factory(migrated_engine)
+    with factory() as session:
+        SqlAlchemyDocumentRepository(session).save(unrelated)
+        session.commit()
+    index_pending(factory, storage, FakeEmbeddings())
+    sign_in_as("user_admin")
+    conversation_id = ask(client).json()["conversation_id"]
+    assert str(unrelated.id) not in {document for document, _ in stored_documents(migrated_engine)}
+
+    soft_delete(migrated_engine, unrelated.id)
+    reply = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+
+    assert reply["hidden"] is False
+    assert reply["text"].startswith("The travel budget is")
+
+
+def test_only_cited_sources_are_shown_when_a_conversation_is_reopened(
+    client, sign_in_as, model, corpus, migrated_engine
+):
+    sign_in_as("user_admin")
+    conversation_id = ask(client).json()["conversation_id"]
+
+    reply = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+
+    assert len(stored_documents(migrated_engine)) == 2
+    [cited] = [document for document, flag in stored_documents(migrated_engine) if flag]
+    assert [s["document_id"] for s in reply["sources"]] == [cited]
+
+
+# an answer stored before the flag existed held its cited documents only:
+# it is shown with them, and hidden once one is revoked, as before
+def test_a_legacy_answer_without_cited_flags_is_shown_and_hidden_as_before(
+    client, sign_in_as, model, corpus, migrated_engine
+):
     sign_in_as("user_employee")
-    conversation_id = ask(client).json()["conversation_id"]  # a document answer
+    conversation_id = ask(client).json()["conversation_id"]
+    with Session(migrated_engine) as session:
+        record = session.scalars(select(ChatMessageRecord).where(ChatMessageRecord.speaker == "assistant")).one()
+        record.sources = [{k: v for k, v in s.items() if k != "cited"} for s in record.sources]
+        session.commit()
 
-    body = ask(client, "Hola, ¿qué es RAG?", conversation_id).json()
+    shown = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+    move_to(migrated_engine, "user_employee", "hr")
+    hidden = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
 
-    assert (body["mode"], body["answer"]) == ("general", GREETING)
-    assert model.systems[-1] == GENERAL_SYSTEM_PROMPT
+    assert shown["hidden"] is False
+    assert [s["filename"] for s in shown["sources"]] == ["finance.txt"]
+    assert hidden["hidden"] is True
+
+
+# general, "not found" and refused answers keep what they had: every source
+# they were given is stored, none is cited, none is shown
+@pytest.mark.parametrize(
+    "reply", ["GENERAL\nTravel budgets cap trip costs.", "NOT_FOUND\nNo encontré eso.", "DOCUMENTS\nNo citation here."]
+)
+def test_answers_that_are_not_grounded_store_their_context_as_uncited(
+    client, sign_in_as, model, corpus, migrated_engine, reply
+):
+    sign_in_as("user_employee")
+    model.reply = reply
+
+    body = ask(client).json()
+    reopened = client.get(f"/ai/conversations/{body['conversation_id']}").json()["messages"][1]
+
+    assert body["sources"] == [] and reopened["sources"] == []
+    assert stored_documents(migrated_engine) == [(str(corpus["finance"].id), False)]
+
+
+# an answer also depends on the documents behind the earlier answers sent to
+# the model with it (docs/decisions/0030). The finance employee asks about
+# the travel budget (finance.txt), then about visitor parking (parking.txt,
+# also finance). The parking question is worded so that finance.txt is not
+# retrieved for it, even searched after the travel question (bag-of-words
+# similarity 0.23, below the test threshold of 0.30): finance.txt can only
+# reach the later answers through the earlier answer in their prompt
+
+PARKING_QUESTION = (
+    "Visitor parking level in the Madrid office garage, for guests arriving by car with their own vehicles?"
+)
+PARKING_ANSWER = "DOCUMENTS\nVisitor parking is on level 2 [1]."
+THANKS = "Thanks a lot, that was very helpful for planning"
+
+
+@pytest.fixture
+def parking(corpus, migrated_engine, tmp_path):
+    storage = LocalDocumentStorage(tmp_path / "documents")
+    body = b"PARKING-SECRET visitor parking is on level 2 of the Madrid office garage"
+    file = StoredFile("parking.txt", "text/plain", len(body), "c" * 64, storage.put(body))
+    document = submit_document(ADMIN, uuid4(), file, "finance", (FINANCE,), START + timedelta(minutes=5))
+    factory = create_session_factory(migrated_engine)
+    with factory() as session:
+        SqlAlchemyDocumentRepository(session).save(document)
+        session.commit()
+    index_pending(factory, storage, FakeEmbeddings())
+    return document
+
+
+# the stored entries of each assistant message, oldest first
+def answer_entries(engine) -> list[list[dict]]:
+    with Session(engine) as session:
+        return [
+            r.sources for r in session.scalars(
+                select(ChatMessageRecord).where(ChatMessageRecord.speaker == "assistant")
+                .order_by(ChatMessageRecord.position)
+            )
+        ]
+
+
+def inherited_ids(entries: list[dict]) -> set[str]:
+    return {e["document_id"] for e in entries if e.get("kind") == "inherited"}
+
+
+def numbered(entries: list[dict]) -> list[tuple]:
+    return [(e["number"], e["document_id"], e["cited"]) for e in entries if "kind" not in e]
+
+
+def conversation_part(prompt: str) -> str:
+    return prompt.split("Question:")[0]
+
+
+def test_a_follow_up_stores_the_documents_of_the_answers_in_its_prompt(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    model.reply = PARKING_ANSWER
+
+    ask(client, PARKING_QUESTION, conversation_id)
+
+    assert "FINANCE-SECRET 5000" in conversation_part(model.prompts[-1])  # the first answer was sent
+    first, second = answer_entries(migrated_engine)
+    assert inherited_ids(first) == set()  # a first answer inherits nothing
+    # its own source keeps its number; the travel answer's document is
+    # inherited, even though the topic changed
+    assert numbered(second) == [(1, str(parking.id), True)]
+    assert inherited_ids(second) == {str(corpus["finance"].id)}
+
+
+def test_dependencies_are_transitive_when_the_first_answer_leaves_the_prompt(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    # long enough that the parking turn fills the history budget for the next
+    # message, so the travel answer is left out of its prompt
+    model.reply = "GENERAL\n" + "x" * (HISTORY_CHAR_BUDGET - len(PARKING_QUESTION) - 10)
+    ask(client, PARKING_QUESTION, conversation_id)
+    model.reply = "GENERAL\nYou are welcome."
+
+    ask(client, THANKS, conversation_id)
+
+    assert "FINANCE-SECRET" not in model.prompts[-1]
+    assert "x" * 100 in conversation_part(model.prompts[-1])
+    third = answer_entries(migrated_engine)[2]
+    # finance.txt passes on through the parking answer, which inherited it
+    assert inherited_ids(third) == {str(corpus["finance"].id)}
+
+
+def test_revoking_an_inherited_document_hides_the_later_answer(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    model.reply = PARKING_ANSWER
+    ask(client, PARKING_QUESTION, conversation_id)
+    soft_delete(migrated_engine, corpus["finance"].id)  # parking.txt stays accessible
+
+    messages = client.get(f"/ai/conversations/{conversation_id}").json()["messages"]
+    model.reply = None
+    ask(client, THANKS, conversation_id)
+
+    assert [(m["speaker"], m["hidden"]) for m in messages] == [
+        ("user", False), ("assistant", True), ("user", False), ("assistant", True),
+    ]
+    assert (messages[3]["text"], messages[3]["sources"]) == (None, [])
+    # neither hidden answer is sent to the model again; the questions are
+    conversation = conversation_part(model.prompts[-1])
+    assert "FINANCE-SECRET" not in conversation and "level 2" not in conversation
+    assert f"User: {PARKING_QUESTION}" in conversation
+
+
+def test_revoking_an_unrelated_document_leaves_the_follow_up_visible(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    ask(client, THANKS, conversation_id)
+    assert str(parking.id) not in {e["document_id"] for entries in answer_entries(migrated_engine) for e in entries}
+
+    soft_delete(migrated_engine, parking.id)
+    messages = client.get(f"/ai/conversations/{conversation_id}").json()["messages"]
+
+    assert [m["hidden"] for m in messages] == [False, False, False, False]
+
+
+def test_inherited_documents_are_never_shown_as_sources(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    model.reply = PARKING_ANSWER
+
+    body = ask(client, PARKING_QUESTION, conversation_id).json()
+    reopened = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][3]
+
+    assert inherited_ids(answer_entries(migrated_engine)[1]) == {str(corpus["finance"].id)}
+    for shown in (body["sources"], reopened["sources"]):
+        assert [(s["number"], s["filename"]) for s in shown] == [(1, "parking.txt")]
+
+
+def test_a_document_given_again_is_kept_as_its_numbered_source_only(
+    client, sign_in_as, model, corpus, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+
+    ask(client, "And in dollars?", conversation_id)  # finance.txt is retrieved again
+
+    second = answer_entries(migrated_engine)[1]
+    assert second == [{"number": 1, "document_id": str(corpus["finance"].id), "location": None, "cited": True}]
+
+
+# an earlier answer left out of the prompt passes nothing on, here after a
+# change of topic: the travel answer is too long for the history budget
+def test_an_answer_left_out_of_the_prompt_is_not_inherited(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    model.reply = "GENERAL\n" + "x" * (HISTORY_CHAR_BUDGET + 1)
+    conversation_id = ask(client).json()["conversation_id"]
+    assert numbered(answer_entries(migrated_engine)[0]) == [(1, str(corpus["finance"].id), False)]
+    model.reply = PARKING_ANSWER
+
+    ask(client, PARKING_QUESTION, conversation_id)
+
+    assert "<conversation>" not in model.prompts[-1]  # the long answer did not fit; nothing was sent
+    second = answer_entries(migrated_engine)[1]
+    assert inherited_ids(second) == set()
+    assert str(corpus["finance"].id) not in {e["document_id"] for e in second}
+
+
+# every kind of answer passes on the documents it was given, and inherits
+@pytest.mark.parametrize(
+    "reply", ["GENERAL\nParking is easy to find.", "NOT_FOUND\nNo encontré eso.", "DOCUMENTS\nNo citation here."]
+)
+def test_general_not_found_and_refused_answers_inherit_and_pass_on(
+    client, sign_in_as, model, corpus, parking, migrated_engine, reply
+):
+    sign_in_as("user_employee")
+    model.reply = reply
+    conversation_id = ask(client).json()["conversation_id"]  # given finance.txt, cites nothing
+
+    ask(client, PARKING_QUESTION, conversation_id)
+
+    first, second = answer_entries(migrated_engine)
+    assert numbered(first) == [(1, str(corpus["finance"].id), False)]
+    assert numbered(second) == [(1, str(parking.id), False)]
+    assert inherited_ids(second) == {str(corpus["finance"].id)}
+
+
+# a conversation stored before 0030 (and before the cited flag) is read with
+# no inherited documents and can be continued; the new answer inherits from it
+def test_a_legacy_conversation_is_shown_and_continued(
+    client, sign_in_as, model, corpus, parking, migrated_engine
+):
+    sign_in_as("user_employee")
+    conversation_id = ask(client).json()["conversation_id"]
+    with Session(migrated_engine) as session:
+        record = session.scalars(select(ChatMessageRecord).where(ChatMessageRecord.speaker == "assistant")).one()
+        record.sources = [{k: v for k, v in s.items() if k != "cited"} for s in record.sources]
+        session.commit()
+    model.reply = PARKING_ANSWER
+
+    response = ask(client, PARKING_QUESTION, conversation_id)
+    messages = client.get(f"/ai/conversations/{conversation_id}").json()["messages"]
+
+    assert response.status_code == 200
+    assert [m["hidden"] for m in messages] == [False, False, False, False]
+    assert [s["filename"] for s in messages[1]["sources"]] == ["finance.txt"]
+    assert inherited_ids(answer_entries(migrated_engine)[1]) == {str(corpus["finance"].id)}

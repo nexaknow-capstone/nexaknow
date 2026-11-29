@@ -9,6 +9,9 @@ logger = logging.getLogger(__name__)
 EMBEDDING_DIMENSIONS = 1536
 # at most this many texts per request
 BATCH_SIZE = 64
+# the evidence threshold of docs/decisions/0022, not yet calibrated for
+# OpenAI's models (docs/decisions/0028)
+OPENAI_MIN_SIMILARITY = 0.30
 
 
 # implements EmbeddingProvider with the OpenAI API (docs/decisions/0022).
@@ -16,6 +19,7 @@ BATCH_SIZE = 64
 # the key or the text that was sent
 class OpenAIEmbeddings:
     dimensions = EMBEDDING_DIMENSIONS
+    min_similarity = OPENAI_MIN_SIMILARITY
 
     def __init__(self, api_key: str, model: str, timeout_seconds: float = 30.0):
         from openai import OpenAI
@@ -48,6 +52,7 @@ class OpenAIEmbeddings:
 # configured
 class NoEmbeddings:
     dimensions = EMBEDDING_DIMENSIONS
+    min_similarity = OPENAI_MIN_SIMILARITY
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         raise EmbeddingsUnavailable("no embedding provider is configured")

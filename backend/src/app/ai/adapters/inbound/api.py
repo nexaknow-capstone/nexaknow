@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.ai.adapters.outbound.persistence.conversation_repository import (
     SqlAlchemyConversationRepository,
 )
-from app.ai.application.ask_question import CopilotUnavailable, FusedOrderReranker
+from app.ai.application.ask_question import CopilotUnavailable, EvidenceOrderReranker
 from app.ai.application.conversations import (
     ConversationNotFound,
     ShownMessage,
@@ -100,15 +100,16 @@ class AnswerResponse(BaseModel):
     # false: no supported answer was found; the text is a refusal
     grounded: bool
     sources: list[SourceResponse]
-    # "documents": the secure document path (grounded or a refusal);
-    # "general": a conversational answer that does not come from documents
-    # and is never grounded (docs/decisions/0026)
+    # "documents": about the organization, grounded in cited sources or a
+    # refusal; "general": from general knowledge, not from the documents,
+    # never grounded (docs/decisions/0028)
     mode: Literal["documents", "general"]
 
 
-# a question answered only from documents the caller may see (docs/
-# decisions/0022), in a new or one of the caller's own conversations (docs/
-# decisions/0024; someone else's is 404). The caller comes from the verified
+# a message answered generally or, when it is about the organization, only
+# from documents the caller may see (docs/decisions/0022, 0028), in a new or
+# one of the caller's own conversations (docs/decisions/0024; someone else's
+# is 404). The caller comes from the verified
 # session; role and department are never taken from the request. Limited
 # per user per hour
 @router.post("/ask", response_model=AnswerResponse)
@@ -138,7 +139,7 @@ def post_ask(
             principal.user_id, body.question, body.conversation_id, authorized,
             source.filenames(authorized), SqlAlchemyConversationRepository(session),
             SqlAlchemyKnowledgeRepository(session), build_embedder(), model,
-            FusedOrderReranker(), audit,
+            EvidenceOrderReranker(), audit,
         )
     except InvalidQuestion as error:
         raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
@@ -159,7 +160,14 @@ def post_ask(
         conversation_id=conversation_id,
         answer=answer.text,
         grounded=answer.grounded,
-        sources=[SourceResponse(**s.__dict__) for s in answer.sources],
+        # the source's full text is only for checking the reply, never sent
+        sources=[
+            SourceResponse(
+                number=s.number, document_id=s.document_id, filename=s.filename,
+                location=s.location, excerpt=s.excerpt,
+            )
+            for s in answer.sources
+        ],
         mode=answer.route.value,
     )
 
@@ -193,8 +201,8 @@ class HistorySourceResponse(BaseModel):
 
 class MessageResponse(BaseModel):
     speaker: str
-    # null when hidden: the answer cited a document the caller can no
-    # longer access (decision 60)
+    # null when hidden: a document behind the answer is one the caller can
+    # no longer access (decision 60)
     text: str | None
     hidden: bool
     grounded: bool | None
@@ -227,7 +235,9 @@ def to_message_response(shown: ShownMessage, filenames: dict[UUID, str]) -> Mess
         # a general answer is stored without a grounded flag; it never is
         grounded=False if message.is_general_answer else message.grounded,
         mode=mode,
-        sources=[
+        # only the documents a grounded answer cites are its sources; the
+        # others are kept only to hide the answer once they are revoked
+        sources=[] if not message.grounded else [
             HistorySourceResponse(
                 number=s.number,
                 document_id=s.document_id,
@@ -235,6 +245,7 @@ def to_message_response(shown: ShownMessage, filenames: dict[UUID, str]) -> Mess
                 location=s.location,
             )
             for s in message.sources
+            if s.cited
         ],
     )
 

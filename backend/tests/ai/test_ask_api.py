@@ -140,7 +140,10 @@ def test_the_super_admin_gets_no_answer_once_every_document_is_deleted(
     body = ask(client).json()
 
     assert (body["grounded"], body["sources"]) == (False, [])
-    assert model.prompts == []  # nothing left to retrieve: no model call
+    # nothing left to retrieve: the model is given no document text, and its
+    # citation of a source that was never provided is refused
+    [prompt] = model.prompts
+    assert prompt.endswith("Sources:\n(none found)") and "SECRET" not in prompt
 
 
 def test_another_department_sees_only_its_own_documents(client, sign_in_as, model, corpus):
@@ -152,7 +155,7 @@ def test_another_department_sees_only_its_own_documents(client, sign_in_as, mode
     assert "FINANCE-SECRET" not in "\n".join(model.prompts)
 
 
-def test_without_evidence_the_copilot_refuses_and_the_model_is_not_called(
+def test_without_evidence_the_model_gets_no_document_text_and_nothing_is_sourced(
     client, sign_in_as, model, corpus
 ):
     sign_in_as("user_employee")
@@ -162,7 +165,8 @@ def test_without_evidence_the_copilot_refuses_and_the_model_is_not_called(
     assert body["grounded"] is False
     assert body["mode"] == "documents"
     assert body["sources"] == []
-    assert model.prompts == []
+    [prompt] = model.prompts
+    assert prompt.endswith("Sources:\n(none found)") and "SECRET" not in prompt
 
 
 def test_the_browser_cannot_choose_role_or_department(client, sign_in_as, model, corpus):

@@ -250,10 +250,10 @@ export function Chat() {
           <div className="flex flex-col items-center gap-2 py-10 text-center">
             <h2 className="text-xl font-semibold">Ask about your documents</h2>
             <p className="mx-auto max-w-md text-sm text-muted">
-              Questions about your organization are answered only from approved documents you have
-              access to, with their sources. If the documents do not answer them, the Copilot says so
-              instead of guessing. Ask general questions separately; those answers are marked as
-              not coming from your documents.
+              Ask in any language. Questions about your organization are answered only from approved
+              documents you have access to, with their sources. If the documents do not answer them,
+              the Copilot says so instead of guessing. General questions get a general answer, marked
+              as not coming from your documents.
             </p>
             {availability === 'unknown' && (
               <p className="text-xs text-muted">The Copilot's status could not be checked; you can still try.</p>
