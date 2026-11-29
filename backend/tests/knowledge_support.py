@@ -57,8 +57,15 @@ def make_pdf(pages: list[str]) -> bytes:
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
             f"/Resources << /Font << /F1 {font_number} 0 R >> >> /Contents {content_number} 0 R >>"
         )
-        safe = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        stream = f"BT /F1 12 Tf 72 720 Td ({safe}) Tj ET"
+        def safe(line: str) -> str:
+            return line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+        if "\n" in text:
+            # one text line per line, each 14 points below the previous one
+            lines = " ".join(f"({safe(line)}) Tj 0 -14 Td" for line in text.split("\n"))
+            stream = f"BT /F1 12 Tf 72 720 Td {lines} ET"
+        else:
+            stream = f"BT /F1 12 Tf 72 720 Td ({safe(text)}) Tj ET"
         objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
     objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     out = io.BytesIO()

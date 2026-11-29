@@ -2,7 +2,7 @@ import csv
 import io
 
 from app.knowledge.application.ports import ExtractionFailed
-from app.knowledge.domain.chunks import Segment
+from app.knowledge.domain.chunks import Segment, is_heading
 
 # text extraction for the formats uploads accept (docs/decisions/0011,
 # 0022). Structure is kept where the format has it: one segment per PDF page,
@@ -39,9 +39,17 @@ def _pdf(content: bytes) -> list[Segment]:
 
     reader = PdfReader(io.BytesIO(content))
     return [
-        Segment(page.extract_text() or "", f"page {number}")
+        Segment(_heading_paragraphs(page.extract_text() or ""), f"page {number}", continues=number > 1)
         for number, page in enumerate(reader.pages, start=1)
     ]
+
+
+# pypdf separates a page's lines with single line breaks, so a page reads as
+# one paragraph and its headings cannot be told apart (docs/decisions/0032).
+# Each line that is a numbered heading gets a paragraph of its own; every
+# other line is left exactly as it is
+def _heading_paragraphs(text: str) -> str:
+    return "\n".join(f"\n\n{line}\n\n" if is_heading(line) else line for line in text.split("\n"))
 
 
 def _docx(content: bytes) -> list[Segment]:
