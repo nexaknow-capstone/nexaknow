@@ -862,3 +862,100 @@ def test_a_shown_answer_is_logged_without_a_reason(fake_audit_log, caplog):
     assert diagnostics(caplog) == [
         "copilot answer: mode=documents grounded=True sources=1 cited=1 reason=none kinds= sentence=-"
     ]
+
+
+# answers about the user's own case (docs/decisions/0032): the rule is cited
+# with the source's own figures, the user's figures go in an uncited
+# sentence, and ground() is unchanged, G1 included. Synthetic policy text,
+# chunked as the heading-aware chunker does (heading first) and, for
+# comparison, as before (heading cut off)
+
+SECONDARY_APPROVAL = (
+    "A second approval is required where any of the following applies: | Condition | Second approver | "
+    "| Request of 15 or more consecutive working days | Head of Department | "
+    "| Request that takes the balance negative | Head of Department | "
+    "| Request within a declared peak period | Site Operations Manager |"
+)
+WITH_HEADING = [Source(1, DOC, "Leave_Policy.txt", "section 5.3", "", "5.3 Secondary approval\n\n" + SECONDARY_APPROVAL)]
+WITHOUT_HEADING = [Source(1, DOC, "Leave_Policy.txt", None, "", "approval\n\n" + SECONDARY_APPROVAL)]
+SECTION_QUESTION = "According to section 5.3, when is a second approval required for annual leave requests?"
+CASE_QUESTION = (
+    "An employee requests 16 consecutive days of annual leave during a declared peak period. Who needs to "
+    "approve the request, and what happens if the employee's balance is insufficient?"
+)
+SECTION_ANSWER = (
+    "DOCUMENTS\nAccording to section 5.3, a second approval is required for requests of 15 or more consecutive "
+    "working days, requests that take the balance negative, and requests within a declared peak period [1]."
+)
+
+
+def test_a_section_reference_passes_when_the_heading_is_in_the_cited_chunk():
+    answer = interpret(SECTION_ANSWER, WITH_HEADING, SECTION_QUESTION)
+
+    assert answer.grounded
+    assert [s.location for s in answer.sources] == ["section 5.3"]
+
+
+# the same answer was refused while the heading sat in another chunk: the
+# user's "5.3" cannot support a cited sentence (G1)
+def test_a_section_reference_is_refused_when_the_cited_chunk_lacks_the_heading():
+    answer = interpret(SECTION_ANSWER, WITHOUT_HEADING, SECTION_QUESTION)
+
+    assert not answer.grounded
+    assert answer.rejection == Rejection("cited_sentence_unsupported", (("number", 1),), 1)
+
+
+def test_user_figures_in_an_uncited_sentence_with_the_rule_cited_are_shown():
+    reply = (
+        "DOCUMENTS\nYour request is for 16 consecutive days. Requests of 15 or more consecutive working days "
+        "need a second approval from the Head of Department [1]."
+    )
+
+    assert interpret(reply, WITH_HEADING, CASE_QUESTION).grounded
+
+
+def test_user_figures_inside_a_cited_sentence_are_still_refused():
+    reply = "DOCUMENTS\nA 16-day request needs a second approval from the Head of Department [1]."
+
+    answer = interpret(reply, WITH_HEADING, CASE_QUESTION)
+
+    assert not answer.grounded
+    assert answer.rejection.reason == "cited_sentence_unsupported"
+
+
+@pytest.mark.parametrize(
+    ("question", "reply"),
+    [
+        (CASE_QUESTION, "DOCUMENTS\nRequests of 10 or more consecutive working days need a second approval [1]."),
+        (CASE_QUESTION, "DOCUMENTS\nThe rule is cited [1]. Requests of 20 or more days need the Head of People."),
+        ("Is a second approval needed from 30 days?", "DOCUMENTS\nYes, a second approval is needed from 30 days [1]."),
+        (CASE_QUESTION, "DOCUMENTS\nYour request exceeds the threshold by 1 day [1]."),
+    ],
+    ids=["fabricated threshold", "invented uncited figure", "confirmed leading figure", "calculated figure"],
+)
+def test_fabricated_thresholds_leading_figures_and_calculations_are_refused(question, reply):
+    assert not interpret(reply, WITH_HEADING, question).grounded
+
+
+def test_a_multi_condition_answer_citing_each_rule_is_grounded():
+    reply = (
+        "DOCUMENTS\nYour request is for 16 consecutive days during a declared peak period. "
+        "Requests of 15 or more consecutive working days need a second approval from the Head of Department [1]. "
+        "Requests within a declared peak period need a second approval from the Site Operations Manager [1]. "
+        "A request that takes the balance negative also needs the Head of Department [1]."
+    )
+
+    answer = interpret(reply, WITH_HEADING, CASE_QUESTION)
+
+    assert answer.grounded
+    assert [s.number for s in answer.sources] == [1]
+
+
+def test_the_prompt_tells_the_model_to_keep_user_figures_out_of_cited_sentences():
+    instruction = (
+        "In a sentence with a citation, state only what the cited sources say, with their figures exactly as "
+        "written. Put the user's own figures or circumstances in a separate sentence without a citation. Do not "
+        "calculate new figures: state the rule and say whether the user's case meets it."
+    )
+
+    assert instruction in " ".join(SYSTEM_PROMPT.split())
