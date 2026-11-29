@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from uuid import UUID
 
@@ -25,6 +26,10 @@ from app.knowledge.application.ports import (
 ASK_ACTION = "ai.ask"
 CANDIDATES = 12
 MAX_ANSWER_TOKENS = 700
+
+# restricted answer diagnostics (docs/decisions/0032): fixed codes and counts
+# only, never the question, the answer, figures, document text, names or ids
+DIAGNOSTICS = logging.getLogger("app.ai.diagnostics")
 
 
 class CopilotUnavailable(Exception):
@@ -203,7 +208,23 @@ def ask_question(
     # every answer, grounded or not, carries every source the model was
     # given, so it can be hidden if any of them is revoked
     # (docs/decisions/0029)
-    return replace(interpret(text or "", sources, user_text), context=tuple(sources))
+    answer = replace(interpret(text or "", sources, user_text), context=tuple(sources))
+    _log_answer(answer, len(sources))
+    return answer
+
+
+def _log_answer(answer: Answer, given: int) -> None:
+    rejection = answer.rejection
+    DIAGNOSTICS.info(
+        "copilot answer: mode=%s grounded=%s sources=%d cited=%d reason=%s kinds=%s sentence=%s",
+        answer.route.value,
+        answer.grounded,
+        given,
+        len(answer.sources),
+        rejection.reason if rejection else "none",
+        ",".join(f"{kind}:{count}" for kind, count in rejection.kinds) if rejection else "",
+        rejection.sentence if rejection and rejection.sentence else "-",
+    )
 
 
 # orders chunks by the evidence retrieval already measured: an exact code

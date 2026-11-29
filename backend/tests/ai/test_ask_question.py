@@ -1,3 +1,4 @@
+import logging
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from app.ai.application.ports import ChatUnavailable
 from app.ai.domain.answers import (
     INSUFFICIENT_EVIDENCE,
     InvalidQuestion,
+    Rejection,
     Route,
     Source,
     ground,
@@ -388,7 +390,7 @@ def test_grouped_and_separate_citations_ground_an_answer(reply):
     "reply", ["True [1] and [9].", "The code is X [1, 9].", "A [7, 2, 9, 4].", "A [1]. B [8, 9]."]
 )
 def test_any_citation_to_a_missing_source_refuses_the_whole_answer(reply):
-    assert ground(reply, SIX) == refusal(context=tuple(SIX))
+    assert ground(reply, SIX) == refusal(context=tuple(SIX), rejection=Rejection("unknown_source"))
 
 
 # every number and code in a cited sentence must be in the sources it cites
@@ -782,3 +784,81 @@ def test_audit_records_no_question_or_answer_text(fake_audit_log):
 
     event = fake_audit_log.events[0]
     assert "salary" not in f"{event.action}{event.target_id}"
+
+
+# restricted answer diagnostics (docs/decisions/0032): every refusal of the
+# model's reply records why, as a fixed code, counts per kind and the
+# sentence position; accepted answers record nothing, and the decisions and
+# the text shown are exactly those of the checks before
+
+TRAVEL_POLICY = [Source(
+    1, DOC, "Budget.pdf", "page 1", "",
+    "Travel budget: 5000 euros. Every trip must be approved in advance by the line manager of the traveller.",
+)]
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason", "kinds", "sentence"),
+    [
+        ("", "empty_reply", (), None),
+        ("DOCUMENTS\n", "empty_reply", (), None),
+        ("GENERAL\n[1]", "empty_reply", (), None),
+        ("DOCUMENTS\nThe budget is 5000 euros.", "no_citation", (), None),
+        ("DOCUMENTS\nThe budget is 5000 euros [4].", "unknown_source", (), None),
+        ("DOCUMENTS\nThe budget is 9999 euros [1].", "cited_sentence_unsupported", (("number", 1),), 1),
+        ("DOCUMENTS\nThe budget is 5000 euros [1]. It rose to 7000 in 2025.", "uncited_sentence_specifics",
+         (("number", 2),), 2),
+        ("DOCUMENTS\nThe budget is 5000 euros [1]. Every trip must be approved in advance by the line manager.",
+         "uncited_sentence_from_source", (("passage", 4),), 2),
+        ("NOT_FOUND\nNot found; see https://intranet.example/budget for details.", "not_found_not_plain", (), None),
+        ("GENERAL\nTravel budgets are often 5000 euros.", "general_from_source", (("number", 1),), None),
+    ],
+)
+def test_every_refusal_carries_its_reason_code(reply, reason, kinds, sentence):
+    answer = interpret(reply, TRAVEL_POLICY, "What is the travel budget?")
+
+    assert (answer.grounded, answer.sources, answer.text) == (False, (), INSUFFICIENT_EVIDENCE)
+    assert answer.rejection == Rejection(reason, kinds, sentence)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "DOCUMENTS\nThe budget is 5000 euros [1].",
+        "GENERAL\nA travel budget caps what a trip may cost.",
+        "NOT_FOUND\nI could not find that in your documents.",
+    ],
+)
+def test_answers_that_are_shown_carry_no_rejection(reply):
+    assert interpret(reply, TRAVEL_POLICY, "What is the travel budget?").rejection is None
+
+
+def diagnostics(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app.ai.diagnostics"]
+
+
+def test_the_answer_log_holds_codes_and_counts_but_no_text_figures_or_names(fake_audit_log, caplog):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+
+    ask(
+        Knowledge(BUDGET), Model("DOCUMENTS\nThe budget is 9999 euros [1]."), fake_audit_log,
+        question="Is the secret budget 9999 euros?",
+    )
+
+    [message] = diagnostics(caplog)
+    assert message == (
+        "copilot answer: mode=documents grounded=False sources=1 cited=0 "
+        "reason=cited_sentence_unsupported kinds=number:1 sentence=1"
+    )
+    for private in ("9999", "5000", "secret", "budget", "euros", "Budget.pdf", str(DOC), "user_employee"):
+        assert private not in message
+
+
+def test_a_shown_answer_is_logged_without_a_reason(fake_audit_log, caplog):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+
+    ask(Knowledge(BUDGET), Model(), fake_audit_log)
+
+    assert diagnostics(caplog) == [
+        "copilot answer: mode=documents grounded=True sources=1 cited=1 reason=none kinds= sentence=-"
+    ]

@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
@@ -94,6 +95,17 @@ class Source:
     content: str = ""
 
 
+# why the model's reply was not shown, for diagnostics only
+# (docs/decisions/0032): a fixed reason code, how many unsupported items of
+# each kind (number, code, link, passage) and which sentence, counted from 1.
+# Never the items themselves or any text
+@dataclass(frozen=True)
+class Rejection:
+    reason: str
+    kinds: tuple[tuple[str, int], ...] = ()
+    sentence: int | None = None
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -107,10 +119,16 @@ class Answer:
     # them is no longer accessible (decision 60, docs/decisions/0029), since
     # it may draw on them without citing
     context: tuple[Source, ...] = ()
+    # set only when the model's reply was refused by the checks below
+    rejection: Rejection | None = None
 
 
-def refusal(text: str = INSUFFICIENT_EVIDENCE, context: tuple[Source, ...] = ()) -> Answer:
-    return Answer(text, grounded=False, sources=(), context=context)
+def refusal(
+    text: str = INSUFFICIENT_EVIDENCE,
+    context: tuple[Source, ...] = (),
+    rejection: Rejection | None = None,
+) -> Answer:
+    return Answer(text, grounded=False, sources=(), context=context, rejection=rejection)
 
 
 # what a number is worth, written one way: digits of any script, thousands
@@ -160,14 +178,37 @@ def _source_text(sources: Iterable[Source]) -> str:
     return "\n".join(f"{s.filename} {s.location or ''} {s.content or s.excerpt}" for s in sources)
 
 
+# the details of a text taken from the sources that the user did not write
+# themselves: numbers of two or more digits, codes and links, and copied
+# passages
+def _taken(text: str, sources: list[Source], user_text: str) -> tuple[set[str], set[str]]:
+    source_text = _source_text(sources)
+    taken = (_specifics(text, min_digits=2) & _specifics(source_text)) - _specifics(user_text)
+    copied = (_passages(text) & _passages(source_text)) - _passages(user_text)
+    return taken, copied
+
+
 # whether a text uses details from the sources that the user did not write
 # themselves: a number of two or more digits, a code, a link, or a copied
 # passage
 def _takes_from(text: str, sources: list[Source], user_text: str) -> bool:
-    source_text = _source_text(sources)
-    taken = (_specifics(text, min_digits=2) & _specifics(source_text)) - _specifics(user_text)
-    copied = (_passages(text) & _passages(source_text)) - _passages(user_text)
+    taken, copied = _taken(text, sources, user_text)
     return bool(taken or copied)
+
+
+# how many items of each kind, for a Rejection; the items are never kept
+def _kinds(specifics: Iterable[str], passages: int = 0) -> tuple[tuple[str, int], ...]:
+    counts: Counter[str] = Counter()
+    for item in specifics:
+        if _LINK.search(item):
+            counts["link"] += 1
+        elif re.fullmatch(r"\d+(?:\.\d+)?", item):
+            counts["number"] += 1
+        else:
+            counts["code"] += 1
+    if passages:
+        counts["passage"] = passages
+    return tuple(sorted(counts.items()))
 
 
 # sentences in any script, line by line without list numbering ("1. ",
@@ -204,18 +245,31 @@ def ground(model_text: str, sources: list[Source], user_text: str = "") -> Answe
     context = tuple(sources)
     by_number = {s.number: s for s in sources}
     cited = {n for group in CITATION.findall(text) for n in _cited_numbers(group)}
-    if not cited or not cited <= by_number.keys():
-        return refusal(context=context)
+    # each refusal below records why, as a code and counts (Rejection); the
+    # checks themselves decide exactly as before
+    if not text:
+        return refusal(context=context, rejection=Rejection("empty_reply"))
+    if not cited:
+        return refusal(context=context, rejection=Rejection("no_citation"))
+    if not cited <= by_number.keys():
+        return refusal(context=context, rejection=Rejection("unknown_source"))
     allowed = _specifics(user_text)
-    for sentence in _sentences(text):
+    for position, sentence in enumerate(_sentences(text), start=1):
         numbers = {n for group in CITATION.findall(sentence) for n in _cited_numbers(group)}
         claim = CITATION.sub("", sentence)
         if numbers:
             supported = _specifics(_source_text(by_number[n] for n in numbers))
             if not _specifics(claim) <= supported:
-                return refusal(context=context)
-        elif not _specifics(claim) <= allowed or _takes_from(claim, sources, user_text):
-            return refusal(context=context)
+                unsupported = _specifics(claim) - supported
+                return refusal(context=context, rejection=Rejection(
+                    "cited_sentence_unsupported", _kinds(unsupported), position))
+        elif not _specifics(claim) <= allowed:
+            return refusal(context=context, rejection=Rejection(
+                "uncited_sentence_specifics", _kinds(_specifics(claim) - allowed), position))
+        elif _takes_from(claim, sources, user_text):
+            taken, copied = _taken(claim, sources, user_text)
+            return refusal(context=context, rejection=Rejection(
+                "uncited_sentence_from_source", _kinds(taken, len(copied)), position))
     return Answer(text, grounded=True, sources=tuple(s for s in sources if s.number in cited))
 
 
@@ -249,8 +303,14 @@ def interpret(model_text: str, sources: list[Source], user_text: str = "") -> An
         return ground(body, sources, user_text)
     context = tuple(sources)
     if kind == "NOT_FOUND":
-        return refusal(body if _plain_refusal(body, user_text) else INSUFFICIENT_EVIDENCE, context)
+        if _plain_refusal(body, user_text):
+            return refusal(body, context)
+        return refusal(INSUFFICIENT_EVIDENCE, context, Rejection("not_found_not_plain"))
     body = CITATION.sub("", body).strip()
-    if not body or _takes_from(body, sources, user_text):
-        return refusal(context=context)
+    if not body:
+        return refusal(context=context, rejection=Rejection("empty_reply"))
+    if _takes_from(body, sources, user_text):
+        taken, copied = _taken(body, sources, user_text)
+        return refusal(context=context, rejection=Rejection(
+            "general_from_source", _kinds(taken, len(copied))))
     return Answer(body, grounded=False, sources=(), route=Route.GENERAL, context=context)
