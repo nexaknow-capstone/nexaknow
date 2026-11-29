@@ -5,7 +5,10 @@
   retrieve) and 0028 (answers: the model is called even without evidence,
   the evidence threshold belongs to the embedding provider, keyword search
   looks for codes only, a citation to a source that was not provided
-  refuses the whole answer, and every reply is checked before it is shown)
+  refuses the whole answer, and every reply is checked before it is shown).
+  Superseded in part by 0032: chunking keeps numbered headings and lead-in
+  lines with their content, repeats a section's heading in its continuing
+  chunks and gives plain-text chunks a section location
 - **Date:** 2026-10-25
 
 ## Context
