@@ -3,10 +3,13 @@ from uuid import uuid4
 
 import pytest
 
+import app.ai.application.ask_question as ask_question_module
 from app.ai.application.ask_question import (
+    HISTORY_DISCOUNT,
     SYSTEM_PROMPT,
     CopilotUnavailable,
     EvidenceOrderReranker,
+    _retrieve,
     _select,
     ask_question,
 )
@@ -723,6 +726,108 @@ def test_chunks_from_both_searches_are_ordered_by_similarity(fake_audit_log):
 
     user = model.prompts[0][1]
     assert [user.index(f"text {p}") for p in (5, 6, 0, 1)] == sorted(user.index(f"text {p}") for p in (5, 6, 0, 1))
+
+
+# the weighted merge (docs/decisions/0033): each search is checked against
+# the threshold on its raw similarity; then a chunk from the search with the
+# previous question ranks by its similarity minus HISTORY_DISCOUNT, so the
+# previous topic outranks the new question's own evidence only when clearly
+# more similar
+FOLLOW_UP = [Message(0, Speaker.USER, "How many days can employees carry over?")]
+
+
+def retrieve(standalone, contextual=None, history=FOLLOW_UP, min_similarity=0.60):
+    return _retrieve(
+        "Who approves annual leave requests?", [DOC], Knowledge(standalone, contextual),
+        Embeddings(min_similarity=min_similarity), EvidenceOrderReranker(), history if contextual is not None else [],
+    )
+
+
+def similarities(pairs):
+    return [evidence(position, similarity) for position, similarity in pairs]
+
+
+# the recorded failure (2026-11-30, local synthetic HR policy after the
+# reindex): after a carryover question, carryover chunks lifted by the
+# search with the previous question pushed section 5.3 (position 11) to 7th.
+# Position 8's similarity with the previous question was at most 0.767 and
+# is not recorded; 0.760 stands for it
+RECORDED_STANDALONE = similarities([
+    (8, 0.767), (11, 0.759), (28, 0.752), (29, 0.746), (0, 0.739), (12, 0.737),
+    (9, 0.736), (5, 0.733), (30, 0.729), (2, 0.724), (7, 0.720), (14, 0.719),
+])
+RECORDED_CONTEXTUAL = similarities([
+    (30, 0.814), (17, 0.796), (5, 0.783), (18, 0.783), (8, 0.760), (28, 0.766),
+    (29, 0.759), (9, 0.754), (27, 0.748), (12, 0.747), (31, 0.746), (0, 0.746),
+])
+
+
+def test_the_recorded_failure_now_sends_section_5_3(monkeypatch):
+    chosen = positions(retrieve(RECORDED_STANDALONE, RECORDED_CONTEXTUAL))
+
+    assert len(chosen) == 6
+    assert chosen[:3] == [8, 30, 11]
+
+    # without the discount it is the failure that was measured
+    monkeypatch.setattr(ask_question_module, "HISTORY_DISCOUNT", 0.0)
+    assert 11 not in positions(retrieve(RECORDED_STANDALONE, RECORDED_CONTEXTUAL))
+
+
+def test_the_new_questions_own_results_are_unchanged():
+    alone = retrieve(RECORDED_STANDALONE)
+    with_history = retrieve(RECORDED_STANDALONE, similarities([(17, 0.70)]))
+
+    assert positions(alone) == [8, 11, 28, 29, 0, 12]
+    assert [c.similarity for c in alone] == [0.767, 0.759, 0.752, 0.746, 0.739, 0.737]
+    assert positions(with_history) == positions(alone)
+    assert [c.similarity for c in with_history] == [c.similarity for c in alone]
+
+
+def test_a_clearly_more_similar_result_from_the_previous_question_still_leads():
+    chosen = retrieve(similarities([(0, 0.70)]), similarities([(5, 0.80)]))
+
+    assert positions(chosen) == [5, 0]
+
+
+# the follow-up measured in docs/decisions/0028: "¿y si no cumplo ese
+# plazo?" found its topic at 0.776 only with the previous question; its own
+# best match was about 0.63
+def test_a_genuine_follow_up_keeps_its_previous_topic_first():
+    standalone = similarities([(20, 0.63), (21, 0.62), (22, 0.61)])
+    contextual = similarities([(13, 0.776), (14, 0.74), (15, 0.70)])
+
+    assert positions(retrieve(standalone, contextual)) == [13, 14, 15, 20, 21, 22]
+
+
+# the discount orders; it never decides what is evidence
+def test_a_result_from_the_previous_question_at_0_61_is_still_evidence():
+    chosen = retrieve(similarities([(0, 0.40)]), similarities([(5, 0.61)]))
+
+    assert positions(chosen) == [5]
+    assert chosen[0].similarity == pytest.approx(0.61 - HISTORY_DISCOUNT)
+
+
+def test_results_below_the_threshold_are_still_rejected():
+    assert retrieve(similarities([(0, 0.59)]), similarities([(5, 0.59)])) == []
+    # each search on its own raw similarity: 0.59 alone does not pass, 0.61
+    # with the previous question does
+    assert positions(retrieve(similarities([(5, 0.59)]), similarities([(5, 0.61)]))) == [5]
+
+
+def test_a_code_match_still_comes_first():
+    standalone = [evidence(0, 0.40, keyword=True), evidence(1, 0.70)]
+
+    assert positions(retrieve(standalone, similarities([(5, 0.95)]))) == [0, 5, 1]
+
+
+def test_a_chunk_found_by_both_searches_is_kept_once_with_its_better_rank():
+    shared_stronger_alone = retrieve(similarities([(5, 0.70)]), similarities([(5, 0.72)]))
+    shared_stronger_with_history = retrieve(similarities([(5, 0.70)]), similarities([(5, 0.80)]))
+
+    assert positions(shared_stronger_alone) == [5]
+    assert shared_stronger_alone[0].similarity == 0.70
+    assert positions(shared_stronger_with_history) == [5]
+    assert shared_stronger_with_history[0].similarity == pytest.approx(0.75)
 
 
 # context selection: the best chunks in order, at most MAX_SOURCES, never
