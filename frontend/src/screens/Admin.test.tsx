@@ -57,8 +57,51 @@ describe('Users screen', () => {
     renderSignedIn(<Admin />, { user: SUPER_ADMIN })
 
     expect(await screen.findByLabelText('Role for Name unknown')).toBeDisabled()
-    expect(screen.getByLabelText('Department for Name unknown')).toBeDisabled()
+    // their own department is information, not a field: shown by its label
+    expect(screen.queryByLabelText('Department for Name unknown')).not.toBeInTheDocument()
+    expect(screen.getByText('IT')).toBeInTheDocument()
     expect(screen.getByText('You cannot change your own role or department.')).toBeInTheDocument()
+  })
+
+  // Clerk ids are used in every request but never shown on a user's card
+  it('shows no Clerk user id on any card', async () => {
+    const fetchMock = backend({
+      ...listing,
+      'PUT /api/identity/users/user_emp/access': () =>
+        json(200, { id: 'user_emp', role: 'manager', department: 'finance', job_title: null, active: true }),
+    })
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+    await screen.findByText('Prashanna')
+
+    expect(document.body.textContent).not.toContain('user_emp')
+    expect(document.body.textContent).not.toContain('user_admin')
+    fireEvent.change(screen.getByLabelText('Role for Prashanna'), { target: { value: 'manager' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0])
+    await screen.findByRole('status')
+    // the id still identifies the user in the request
+    expect((fetchMock.mock.calls as unknown as [string][]).map(([u]) => u)).toContain('/api/identity/users/user_emp/access')
+  })
+
+  // the field edits the stored id; the label is only a preview of how it reads
+  it('keeps the stored department id in the field, previews its label, and sends the id', async () => {
+    const fetchMock = backend({
+      ...listing,
+      'PUT /api/identity/users/user_emp/access': () =>
+        json(200, { id: 'user_emp', role: 'employee', department: 'customer_support', job_title: null, active: true }),
+    })
+    renderSignedIn(<Admin />, { user: SUPER_ADMIN })
+
+    const field = await screen.findByLabelText('Department for Prashanna')
+    expect(field).toHaveValue('finance')
+    expect(screen.getByText('Shown as: Finance')).toBeInTheDocument()
+
+    fireEvent.change(field, { target: { value: ' Customer_Support ' } })
+    expect(screen.getByText('Shown as: Customer Support')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0])
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved.')
+    const put = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([, i]) => i.method === 'PUT')!
+    expect(JSON.parse(put[1].body as string)).toEqual({ role: 'employee', department: 'customer_support' })
   })
 
   it('saves a role change and says so only after the backend confirms', async () => {
@@ -124,9 +167,11 @@ describe('Users screen', () => {
     const form = within(screen.getByRole('heading', { name: 'Give a Clerk user access' }).closest('form')!)
     fireEvent.change(form.getByLabelText('Clerk user id'), { target: { value: 'user_2new' } })
     fireEvent.change(form.getByLabelText('New user department'), { target: { value: ' HR ' } })
+    expect(form.getByText('Shown as: HR')).toBeInTheDocument()
     fireEvent.click(form.getByRole('button', { name: 'Add user' }))
 
-    expect(await form.findByRole('status')).toHaveTextContent('Access given to user_2new.')
+    // confirmed without repeating the Clerk id
+    expect(await form.findByRole('status')).toHaveTextContent(/^Access given\.$/)
     const post = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([, i]) => i.method === 'POST')!
     expect(JSON.parse(post[1].body as string)).toEqual({ user_id: 'user_2new', role: 'employee', department: 'hr' })
     await vi.waitFor(() => {

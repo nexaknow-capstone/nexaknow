@@ -83,6 +83,27 @@ describe('UploadForm', () => {
     ])
   })
 
+  // any case and any new department are accepted; what is sent is the id the
+  // backend would store (docs/decisions/0034), with no fixed list
+  it('accepts any case and new departments, sending the canonical id', async () => {
+    const fetchMock = respondWith({ status: 201, body: backendDocument() })
+    renderForm()
+
+    expect(screen.queryByText(/Lowercase department id/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Owning department')).not.toHaveAttribute('aria-describedby')
+    choose(pdf())
+    fireEvent.change(screen.getByLabelText('Owning department'), { target: { value: 'Customer_Support' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add access rule' }))
+    fireEvent.change(screen.getByLabelText('Rule 1 department'), { target: { value: 'FINANCE' } })
+    submit()
+
+    await screen.findByRole('status')
+    expect(sentForm(fetchMock).get('owning_department')).toBe('customer_support')
+    expect(sentRules(fetchMock)).toEqual([
+      { effect: 'allow', subject_type: 'department', subject_value: 'finance' },
+    ])
+  })
+
   it('lets the uploader remove a rule before sending', async () => {
     const fetchMock = respondWith({ status: 201, body: backendDocument() })
     renderForm()
@@ -102,8 +123,12 @@ describe('UploadForm', () => {
     renderForm(MANAGER)
 
     expect(screen.getByLabelText('Owning department')).toHaveAttribute('readonly')
+    // the department label is shown; the stored id is what is sent below
+    expect(screen.getByLabelText('Owning department')).toHaveValue('Finance')
+    expect(screen.getByText('Managers upload into their own department.')).toBeInTheDocument()
     expect(screen.getByText(/A Super Admin reviews your upload/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add access rule' }))
+    expect(screen.getByText('Finance', { selector: 'span' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Rule 1 applies to')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Rule 1 department')).not.toBeInTheDocument()
 

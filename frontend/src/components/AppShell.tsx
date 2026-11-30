@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/useAuth'
+import { formatDepartment } from '../screens/documentDisplay'
 import { useScreenTitle } from '../a11y/useScreenTitle'
 import { RoleBadge } from './RoleBadge'
 import {
@@ -203,7 +204,7 @@ export function AppShell({
               {/* job title is profile data from the backend; the badge
                   beside it shows the security role */}
               <p className="text-xs text-muted">
-                {[user?.jobTitle, user?.department].filter(Boolean).join(' · ')}
+                {[user?.jobTitle, user?.department && formatDepartment(user.department)].filter(Boolean).join(' · ')}
               </p>
             </div>
             {user && <RoleBadge role={user.role} />}

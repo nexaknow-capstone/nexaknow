@@ -14,6 +14,7 @@ import { ROLE_LABELS } from '../auth/roleLabels'
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
 import { RoleBadge } from '../components/RoleBadge'
+import { formatDepartment, normalizeDepartment } from './documentDisplay'
 
 const ROLES: Role[] = ['employee', 'manager', 'super_admin']
 const FIELD = 'min-h-11 w-full rounded border border-line bg-white px-2 text-sm text-ink'
@@ -163,7 +164,7 @@ function UserRow({
     { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'failed'; problem: Problem }
   >({ kind: 'idle' })
 
-  const normalizedDepartment = department.trim().toLowerCase()
+  const normalizedDepartment = normalizeDepartment(department)
   const normalizedTitle = title.trim() === '' ? null : title.trim()
   const accessChanged = role !== user.role || normalizedDepartment !== user.department
   const titleChanged = normalizedTitle !== user.jobTitle
@@ -199,7 +200,6 @@ function UserRow({
             {isSelf && <span className="ml-2 text-xs font-normal text-muted">(you)</span>}
           </p>
           <p className="text-xs text-muted">{user.email ?? 'Email unknown'}</p>
-          <p className="break-all font-mono text-xs text-faint">{user.id}</p>
         </div>
         <div className="flex items-center gap-2">
           {!user.active && (
@@ -224,17 +224,27 @@ function UserRow({
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
-          Department
-          <input
-            aria-label={`Department for ${label}`}
-            value={department}
-            disabled={isSelf || saving}
-            maxLength={255}
-            onChange={(e) => setDepartment(e.target.value)}
-            className={FIELD}
-          />
-        </label>
+        {isSelf ? (
+          // your own department cannot change here, so it is shown as text
+          <div className="flex flex-col gap-1 text-xs font-semibold text-ink">
+            Department
+            <p className="min-h-11 py-3 text-sm font-normal">{formatDepartment(user.department)}</p>
+          </div>
+        ) : (
+          <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+            Department
+            {/* the stored department id is edited and sent as typed, never its label */}
+            <input
+              aria-label={`Department for ${label}`}
+              value={department}
+              disabled={saving}
+              maxLength={255}
+              onChange={(e) => setDepartment(e.target.value)}
+              className={FIELD}
+            />
+            <DepartmentPreview id={normalizedDepartment} />
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
           Job title
           <input
@@ -336,6 +346,13 @@ function AccountStatus({
   )
 }
 
+// how a typed department id will read everywhere it is shown; the input
+// itself keeps the id, which is what is sent
+function DepartmentPreview({ id }: { id: string }) {
+  if (!id) return null
+  return <span className="text-xs font-normal text-muted">Shown as: {formatDepartment(id)}</span>
+}
+
 function ProvisionForm({ onProvisioned, onSignIn }: { onProvisioned: () => void; onSignIn: () => void }) {
   const { getToken } = useAuth()
   const [userId, setUserId] = useState('')
@@ -353,7 +370,7 @@ function ProvisionForm({ onProvisioned, onSignIn }: { onProvisioned: () => void;
       setState({ kind: 'failed', problem: { message: 'Enter the exact Clerk user id, for example user_2abc…, with no spaces.', signIn: false } })
       return
     }
-    const normalizedDepartment = department.trim().toLowerCase()
+    const normalizedDepartment = normalizeDepartment(department)
     if (!normalizedDepartment) {
       setState({ kind: 'failed', problem: { message: 'Enter a department.', signIn: false } })
       return
@@ -390,13 +407,14 @@ function ProvisionForm({ onProvisioned, onSignIn }: { onProvisioned: () => void;
         <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
           New user department
           <input value={department} onChange={(e) => setDepartment(e.target.value)} className={FIELD} maxLength={255} />
+          <DepartmentPreview id={normalizeDepartment(department)} />
         </label>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={state.kind === 'saving'}>
           {state.kind === 'saving' ? 'Adding…' : 'Add user'}
         </Button>
-        {state.kind === 'done' && <p role="status" className="text-sm text-ok">Access given to {state.id}.</p>}
+        {state.kind === 'done' && <p role="status" className="text-sm text-ok">Access given.</p>}
         {state.kind === 'failed' && (
           <div role="alert" className="flex flex-wrap items-center gap-2">
             <p className="text-sm text-deny">{state.problem.message}</p>

@@ -9,6 +9,7 @@ import {
   describeLoadError,
   formatDate,
   type LoadProblem,
+  formatDepartment,
 } from './documentDisplay'
 
 /** Shown for figures the backend cannot supply yet. Never rendered as 0 —
@@ -109,7 +110,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
         <p className="mt-1 text-sm text-muted">
           {isAdmin
             ? 'You can see every department. Actions are recorded in the audit log.'
-            : `Everything here is scoped to ${user?.department}.`}
+            : `Everything here is scoped to ${formatDepartment(user?.department ?? '')}.`}
         </p>
       </div>
 
@@ -216,7 +217,7 @@ function DocumentOverview({
           <Stat label="Copilot queries today" unknown />
         ) : (
           <>
-            <Stat label="Department" value={department} />
+            <Stat label="Department" value={department === undefined ? undefined : formatDepartment(department)} />
             <Stat label="Your recent questions" unknown />
           </>
         )}
@@ -240,7 +241,7 @@ function DocumentOverview({
               {recent.map((d) => (
                 <tr key={d.id} className="border-b border-line">
                   <td className="py-2 pr-4">{d.filename}</td>
-                  <td className="py-2 pr-4 text-muted">{d.owningDepartment}</td>
+                  <td className="py-2 pr-4 text-muted">{formatDepartment(d.owningDepartment)}</td>
                   <td className="py-2 pr-4 text-muted">{STATUS_LABELS[d.status]}</td>
                   <td className="py-2 text-muted">{formatDate(d.uploadedAt)}</td>
                 </tr>

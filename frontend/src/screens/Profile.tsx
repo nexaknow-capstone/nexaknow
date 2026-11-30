@@ -6,6 +6,7 @@ import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import { ROLE_LABELS } from '../auth/roleLabels'
+import { formatDepartment } from './documentDisplay'
 
 // the same limits as the backend's normalize_job_title (docs/decisions/0015);
 // the backend checks again
@@ -169,7 +170,7 @@ export function Profile() {
           <Field label="Name">{user?.name ?? '—'}</Field>
           <Field label="Email">{user?.email || '—'}</Field>
           <Field label="Job title">{profile.jobTitle ?? 'Not set'}</Field>
-          <Field label="Department">{profile.department}</Field>
+          <Field label="Department">{formatDepartment(profile.department)}</Field>
           <Field label="Security role">{ROLE_LABELS[profile.role]}</Field>
         </dl>
         <p className="mt-4 text-xs text-muted">
