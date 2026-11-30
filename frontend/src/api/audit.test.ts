@@ -11,6 +11,7 @@ const stored = {
   action: 'document.approve',
   outcome: 'success',
   target_id: '6eaf0a18-7d4d-42ed-8228-3fad93da169d',
+  department: 'it',
 }
 
 // the real apiGet runs; only the browser's fetch is replaced
@@ -48,7 +49,31 @@ describe('listAuditEvents', () => {
       action: 'document.approve',
       outcome: 'success',
       targetId: stored.target_id,
+      department: 'it',
     }])
+  })
+
+  // docs/decisions/0035: null when the department was not recorded
+  it('accepts an event whose department was not recorded', async () => {
+    respondWith(200, [{ ...stored, department: null }])
+
+    const [event] = await listAuditEvents(token)
+
+    expect(event.department).toBeNull()
+  })
+
+  it('sends person, department and period filters as query parameters', async () => {
+    const fetchMock = respondWith(200, [])
+
+    await listAuditEvents(token, {
+      actor: 'user_2abc', department: 'finance',
+      from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z',
+    })
+
+    expect(url(fetchMock)).toBe(
+      '/api/audit/events?actor=user_2abc&department=finance' +
+      '&from=2026-11-01T00%3A00%3A00.000Z&to=2026-12-01T00%3A00%3A00.000Z'
+    )
   })
 
   it('sends the action and outcome filters as query parameters', async () => {
@@ -76,6 +101,9 @@ describe('listAuditEvents', () => {
     ['a missing actor', [{ ...stored, actor_id: '' }]],
     ['an action that is not a stored name', [{ ...stored, action: '<script>' }]],
     ['a target that is not text', [{ ...stored, target_id: 5 }]],
+    ['an empty department', [{ ...stored, department: '' }]],
+    ['a department that is not text', [{ ...stored, department: 3 }]],
+    ['a missing department', [{ ...stored, department: undefined }]],
   ])('rejects %s', async (_case, body) => {
     respondWith(200, body)
 

@@ -17,11 +17,25 @@ export type AuditEvent = {
   outcome: AuditOutcome
   /** What the action was about (a document or user id), when it had one. */
   targetId: string | null
+  /**
+   * The actor's department when the event was recorded (docs/decisions/0035).
+   * Null when it was not recorded: every event from before departments were
+   * recorded, and actors without an account. Never inferred.
+   */
+  department: string | null
 }
 
+/**
+ * Every filter is applied by the backend in its database query. `from` is
+ * included and `to` is not; both are ISO times with a timezone.
+ */
 export type AuditFilter = {
   action?: string
   outcome?: AuditOutcome
+  actor?: string
+  department?: string
+  from?: string
+  to?: string
 }
 
 /** The backend returns at most this many events, newest first. */
@@ -42,6 +56,10 @@ export async function listAuditEvents(
   const params = new URLSearchParams()
   if (filter.action) params.set('action', filter.action)
   if (filter.outcome) params.set('outcome', filter.outcome)
+  if (filter.actor) params.set('actor', filter.actor)
+  if (filter.department) params.set('department', filter.department)
+  if (filter.from) params.set('from', filter.from)
+  if (filter.to) params.set('to', filter.to)
   const query = params.toString()
   const body = await apiGet(`/audit/events${query ? `?${query}` : ''}`, getToken)
   if (!Array.isArray(body) || body.length > MAX_AUDIT_EVENTS) throw malformed()
@@ -52,7 +70,9 @@ export async function listAuditEvents(
 function toAuditEvent(item: unknown): AuditEvent {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) throw malformed()
   const raw = item as Record<string, unknown>
-  const { id, occurred_at: occurredAt, actor_id: actorId, action, outcome, target_id: targetId } = raw
+  const {
+    id, occurred_at: occurredAt, actor_id: actorId, action, outcome, target_id: targetId, department,
+  } = raw
 
   if (typeof id !== 'string' || !UUID.test(id)) throw malformed()
   if (typeof occurredAt !== 'string' || Number.isNaN(Date.parse(occurredAt))) throw malformed()
@@ -60,8 +80,9 @@ function toAuditEvent(item: unknown): AuditEvent {
   if (typeof action !== 'string' || !ACTION.test(action)) throw malformed()
   if (typeof outcome !== 'string' || !OUTCOMES.includes(outcome)) throw malformed()
   if (targetId !== null && (typeof targetId !== 'string' || targetId === '')) throw malformed()
+  if (department !== null && (typeof department !== 'string' || department === '')) throw malformed()
 
-  return { id, occurredAt, actorId, action, outcome: outcome as AuditOutcome, targetId }
+  return { id, occurredAt, actorId, action, outcome: outcome as AuditOutcome, targetId, department }
 }
 
 function malformed(): ApiError {
