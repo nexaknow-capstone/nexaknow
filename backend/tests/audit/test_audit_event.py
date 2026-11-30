@@ -40,6 +40,18 @@ def test_event_without_target_is_allowed():
     assert make_event(target_id=None).target_id is None
 
 
+# docs/decisions/0035: a department is recorded when the actor has one;
+# None means it was not recorded, never an empty name
+def test_event_without_a_department_is_allowed():
+    assert make_event().department is None
+    assert make_event(department="finance").department == "finance"
+
+
+def test_event_with_an_empty_department_is_rejected():
+    with pytest.raises(ValueError):
+        make_event(department="")
+
+
 def test_event_cannot_be_changed_after_creation():
     event = make_event()
 

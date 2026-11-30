@@ -6,7 +6,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -37,13 +37,13 @@ def offline_sql(monkeypatch, direction: str, revisions: str) -> str:
 def test_migration_history_has_a_single_head():
     script = ScriptDirectory.from_config(alembic_config())
 
-    assert script.get_heads() == ["0008"]
+    assert script.get_heads() == ["0009"]
 
 
 @pytest.mark.parametrize(
     "model",
     [
-        AuditEventRecord, DocumentAccessRuleRecord, DeletionRequestRecord,
+        DocumentAccessRuleRecord, DeletionRequestRecord,
         ChatSessionRecord, ChatMessageRecord,
     ],
 )
@@ -69,6 +69,73 @@ def test_upgrade_builds_the_users_table_as_its_model(monkeypatch):
         "id", "role", "department", "job_title", "disabled_at"
     ]
     assert str(UserRecord.__table__.c.job_title.type) == "VARCHAR(100)"
+
+
+# audit_events is created in 0002 and gets department in 0009; together
+# they must give exactly the columns of AuditEventRecord
+def test_upgrade_builds_the_audit_events_table_as_its_model(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "head")
+
+    assert (
+        "CREATE TABLE audit_events ( id UUID NOT NULL, occurred_at TIMESTAMP WITH TIME ZONE NOT NULL, "
+        "actor_id VARCHAR NOT NULL, action VARCHAR NOT NULL, outcome VARCHAR NOT NULL, "
+        "target_id VARCHAR, PRIMARY KEY (id) )"
+    ) in sql
+    assert "ALTER TABLE audit_events ADD COLUMN department VARCHAR" in sql
+    assert [c.name for c in AuditEventRecord.__table__.columns] == [
+        "id", "occurred_at", "actor_id", "action", "outcome", "target_id", "department"
+    ]
+
+
+# docs/decisions/0035: additive only; every existing event keeps NULL, and
+# nothing is backfilled or changed
+def test_upgrade_to_0009_only_adds_a_nullable_department(monkeypatch):
+    sql = offline_sql(monkeypatch, "upgrade", "0008:0009")
+
+    assert "ALTER TABLE audit_events ADD COLUMN department VARCHAR" in sql
+    assert "NOT NULL" not in sql.split("ADD COLUMN department")[1].split(";")[0]
+    # Alembic's own version bookkeeping aside, no statement touches rows
+    changes = [s for s in sql.split(";") if "alembic_version" not in s]
+    for statement in ("DROP", "UPDATE", "INSERT", "DELETE", "CREATE TABLE"):
+        assert not any(statement in s for s in changes), statement
+
+
+# on a real database: an event stored before 0009 is unchanged by it, keeps
+# NULL, and survives the downgrade (docs/decisions/0035)
+def test_0009_preserves_existing_audit_events(monkeypatch):
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("needs a test PostgreSQL (TEST_DATABASE_URL)")
+    monkeypatch.setenv("DATABASE_URL", url)
+    engine = create_engine(url)
+    columns = "id, occurred_at, actor_id, action, outcome, target_id"
+    try:
+        command.upgrade(alembic_config(), "0008")
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO audit_events VALUES ('6f1c2b8e-0d4a-4b6c-8e7f-9a0b1c2d3e4f', "
+                "'2026-10-22 09:00:00+00', 'user_admin', 'document.approve', 'success', 'doc-1')"
+            ))
+            before = connection.execute(text(f"SELECT {columns} FROM audit_events")).all()
+
+        command.upgrade(alembic_config(), "0009")
+        with engine.connect() as connection:
+            after = connection.execute(text(f"SELECT {columns}, department FROM audit_events")).all()
+        assert [tuple(row) for row in after] == [(*before[0], None)]
+
+        command.downgrade(alembic_config(), "0008")
+        with engine.connect() as connection:
+            assert connection.execute(text(f"SELECT {columns} FROM audit_events")).all() == before
+    finally:
+        command.downgrade(alembic_config(), "base")
+        engine.dispose()
+
+
+def test_downgrade_of_0009_drops_only_the_department_column(monkeypatch):
+    sql = offline_sql(monkeypatch, "downgrade", "0009:0008")
+
+    assert "ALTER TABLE audit_events DROP COLUMN department" in sql
+    assert "DROP TABLE" not in sql
 
 
 # additive and reversible: existing users get NULL, which means active
@@ -235,6 +302,7 @@ def test_migration_upgrades_and_downgrades_a_real_database(monkeypatch):
         "action": False,
         "outcome": False,
         "target_id": True,
+        "department": True,
     }
 
     documents = {c["name"]: c["nullable"] for c in inspect(engine).get_columns("documents")}

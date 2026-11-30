@@ -1,6 +1,8 @@
 # 0008. Audit events
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0035: an event also records
+  the actor's department when it is recorded (NULL for earlier events and
+  for actors without an account)
 - **Date:** 2026-10-05
 
 ## Context
