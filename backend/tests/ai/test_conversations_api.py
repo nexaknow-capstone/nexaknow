@@ -16,11 +16,14 @@ from app.ai.adapters.outbound.persistence.models import ChatMessageRecord, ChatS
 from app.ai.application.ask_question import SYSTEM_PROMPT
 from app.ai.application.ports import ChatUnavailable
 from app.ai.domain.conversations import HISTORY_CHAR_BUDGET
+from app.audit.adapters.outbound.persistence.audit_log import SqlAlchemyAuditLog
 from app.audit.adapters.outbound.persistence.models import AuditEventRecord
+from app.documents.adapters.outbound.ledger.local_ledger import LocalPurgeLedger
 from app.documents.adapters.outbound.persistence.document_repository import (
     SqlAlchemyDocumentRepository,
 )
 from app.documents.adapters.outbound.storage.local_storage import LocalDocumentStorage
+from app.documents.application.manage_deletion import request_early_purge
 from app.documents.domain.access_policy import (
     AccessRule,
     ActorRole,
@@ -30,6 +33,7 @@ from app.documents.domain.access_policy import (
 )
 from app.documents.domain.deletion import DeletionSource
 from app.documents.domain.documents import StoredFile, submit_document
+from app.documents.infrastructure.purge_runner import PurgeOutcome, run_purge
 from app.identity.adapters.outbound.persistence.models import UserRecord
 from app.knowledge.infrastructure.indexing_runner import index_pending
 from app.main import app
@@ -232,6 +236,65 @@ def test_an_answer_citing_a_deleted_document_is_hidden(
 
     assert reply["hidden"] is True
     assert reply["text"] is None
+
+
+# permanent deletion (docs/decisions/0020): the real purge path, from a soft
+# deletion through an early purge to run_purge, as the API runs it
+def purge(engine, storage, ledger_dir, document_id):
+    factory = create_session_factory(engine)
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(document_id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+    with factory() as session:
+        request_early_purge(
+            SqlAlchemyDocumentRepository(session), SqlAlchemyAuditLog(session), ADMIN, document_id, "old")
+        session.commit()
+    return run_purge(factory, storage, LocalPurgeLedger(ledger_dir), document_id, ADMIN.user_id)
+
+
+# a purged document's content must never surface again: the answer built
+# from it is hidden with its sources, and a follow-up in the same
+# conversation never sends its text to the model (decisions 0020, 0029)
+def test_a_purged_documents_content_never_returns_through_a_conversation(
+    client, sign_in_as, model, migrated_engine, tmp_path
+):
+    storage = LocalDocumentStorage(tmp_path / "documents")
+    factory = create_session_factory(migrated_engine)
+    body = b"PURGED-SECRET travel budget is 7000 euros"
+    file = StoredFile("purged.txt", "text/plain", len(body), "a" * 64, storage.put(body))
+    document = submit_document(ADMIN, uuid4(), file, "finance", (FINANCE,), START)
+    with factory() as session:
+        SqlAlchemyDocumentRepository(session).save(document)
+        session.commit()
+    index_pending(factory, storage, FakeEmbeddings())
+
+    sign_in_as("user_employee")
+    answer = ask(client).json()
+    conversation_id = answer["conversation_id"]
+    reply = client.get(f"/ai/conversations/{conversation_id}").json()["messages"][1]
+    assert "PURGED-SECRET" in answer["answer"]
+    assert reply["hidden"] is False and "PURGED-SECRET" in reply["text"]
+    assert [s["document_id"] for s in reply["sources"]] == [str(document.id)]
+    assert "PURGED-SECRET" in model.prompts[-1]
+
+    assert purge(migrated_engine, storage, tmp_path / "ledger", document.id) is PurgeOutcome.PURGED
+
+    opened = client.get(f"/ai/conversations/{conversation_id}").json()
+    question, reply = opened["messages"]
+    assert question["text"] == "What is the travel budget?"  # their own words stay
+    assert reply == {
+        "speaker": "assistant", "text": None, "hidden": True, "grounded": None, "sources": [],
+        "mode": "documents",
+    }
+    assert "PURGED-SECRET" not in str(opened) and str(document.id) not in str(opened)
+
+    follow_up = ask(client, "And in dollars?", conversation_id)
+    assert follow_up.status_code == 200
+    assert "PURGED-SECRET" not in model.prompts[-1]
+    assert "7000" not in model.prompts[-1]
+    assert "PURGED-SECRET" not in str(follow_up.json())
 
 
 @pytest.mark.parametrize("intruder", ["user_manager", "user_admin", "user_other"])
