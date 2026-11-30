@@ -1,8 +1,9 @@
+import string
 from uuid import UUID
 
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, delete, exists, or_, select
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.documents.adapters.outbound.persistence.mappers import (
@@ -18,6 +19,7 @@ from app.documents.adapters.outbound.persistence.models import (
 )
 from app.documents.domain.deletion import DeletionRequest, PurgeState, RequestStatus
 from app.documents.domain.access_policy import (
+    DEPARTMENT_WHITESPACE,
     ActorRole,
     Principal,
     RuleEffect,
@@ -119,6 +121,16 @@ def _listed_for(principal: Principal) -> ColumnElement[bool]:
     return visible
 
 
+# the SQL form of access_policy.canonical_department, step for step: trim
+# the same ASCII whitespace, then lowercase only A-Z. PostgreSQL's own
+# trim() and lower() differ from Python's, so they are not used; a stored
+# rule written "Finance" still matches, as it does in the domain
+def _canonical_department(column: ColumnElement[str]) -> ColumnElement[str]:
+    return func.translate(
+        func.btrim(column, DEPARTMENT_WHITESPACE), string.ascii_uppercase, string.ascii_lowercase
+    )
+
+
 # the SQL form of AccessRule.applies_to: a rule of this effect naming the
 # caller's role, department or user id
 def _has_applicable_rule(principal: Principal, effect: RuleEffect) -> ColumnElement[bool]:
@@ -130,7 +142,7 @@ def _has_applicable_rule(principal: Principal, effect: RuleEffect) -> ColumnElem
             and_(rule.subject_type == SubjectType.ROLE.value,
                  rule.subject_value == principal.role.value),
             and_(rule.subject_type == SubjectType.DEPARTMENT.value,
-                 rule.subject_value == principal.department),
+                 _canonical_department(rule.subject_value) == principal.department),
             and_(rule.subject_type == SubjectType.USER.value,
                  rule.subject_value == principal.user_id),
         ),

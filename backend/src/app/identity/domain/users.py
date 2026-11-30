@@ -1,4 +1,5 @@
 import re
+import string
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -37,14 +38,28 @@ MAX_DEPARTMENT_LENGTH = 255
 
 
 # department ids are lowercase and trimmed (docs/decisions/0016), so
-# "Finance " and "finance" are the same department in every access rule
+# "Finance " and "finance" are the same department in every access rule.
+# The same rule as Documents' normalize_department
+# (documents/domain/access_policy.py), whose SQL filter repeats it step for
+# step: trim ASCII whitespace, lowercase only A-Z, and refuse anything that
+# would not compare the same way everywhere
+DEPARTMENT_WHITESPACE = " \t\n\r\x0b\x0c"
+_ASCII_LOWERCASE = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+# the canonical form only, never rejecting anything: for comparisons, such
+# as authorizing a request before its values are validated
+def canonical_department(raw: str) -> str:
+    return raw.strip(DEPARTMENT_WHITESPACE).translate(_ASCII_LOWERCASE)
+
+
 def normalize_department(raw: str) -> str:
-    department = raw.strip().lower()
+    department = canonical_department(raw)
     if not department:
         raise InvalidDepartment("Department cannot be blank")
     if len(department) > MAX_DEPARTMENT_LENGTH:
         raise InvalidDepartment("Department is too long")
-    if CONTROL_CHARACTERS.search(department):
+    if CONTROL_CHARACTERS.search(department) or department[0].isspace() or department[-1].isspace():
         raise InvalidDepartment("Department contains invalid characters")
     return department
 

@@ -295,6 +295,88 @@ def test_uploaded_document_follows_its_rules_with_explicit_deny(client, sign_in_
     assert document_id not in listed_ids(client, sign_in_as, "user_employee")
 
 
+# department values are canonical (docs/decisions/0016): a DENY written
+# "Finance" must still hide the document from the finance department, or it
+# would fail open
+def test_a_capitalised_department_deny_is_enforced_end_to_end(client, sign_in_as, services):
+    sign_in_as("user_admin")
+    employees = {"effect": "allow", "subject_type": "role", "subject_value": "employee"}
+    no_finance = {"effect": "deny", "subject_type": "department", "subject_value": " Finance "}
+    document_id = upload(client, department="IT", rules=[employees, no_finance]).json()["id"]
+
+    assert document_id not in listed_ids(client, sign_in_as, "user_employee")
+    assert document_id in listed_ids(client, sign_in_as, "user_other")
+
+
+# the one department rule (docs/decisions/0034), as for users' departments
+@pytest.mark.parametrize("department", ["  Finance ", "\tFINANCE\n"])
+def test_owning_department_is_stored_canonical(client, sign_in_as, services, department):
+    sign_in_as("user_admin")
+
+    response = upload(client, department=department)
+
+    assert response.status_code == 201
+    assert response.json()["owning_department"] == "finance"
+
+
+# Documents and Identity follow one validation policy for departments
+# (docs/decisions/0034): the same input is accepted by both, with the same
+# stored value, or refused by both
+@pytest.mark.parametrize(
+    "department",
+    [" Finance ", "\tHR\n", "Recursos Ñandú", "\u00a0finance", "finance\u2003", "fin\x01ance", "  "],
+)
+def test_documents_and_identity_accept_the_same_departments(client, sign_in_as, services, department):
+    sign_in_as("user_admin")
+
+    uploaded = upload(client, department=department, rules=[])
+    provisioned = client.post(
+        "/identity/users", json={"user_id": "user_new", "role": "employee", "department": department},
+    )
+
+    assert (uploaded.status_code, provisioned.status_code) in {(201, 201), (422, 422)}
+    if uploaded.status_code == 201:
+        assert uploaded.json()["owning_department"] == provisioned.json()["department"]
+
+
+def test_a_manager_may_write_their_own_department_in_any_case(client, sign_in_as, services):
+    sign_in_as("user_manager")
+
+    response = upload(client, department="FINANCE", rules=[
+        {"effect": "allow", "subject_type": "department", "subject_value": "Finance"},
+    ])
+
+    assert response.status_code == 201
+    assert response.json()["owning_department"] == "finance"
+
+
+@pytest.mark.parametrize(
+    ("department", "rules", "detail"),
+    [
+        ("fin\x01ance", [FINANCE], "Invalid owning department"),
+        ("\u00a0finance", [FINANCE], "Invalid owning department"),
+        ("   ", [FINANCE], "Invalid owning department"),
+        ("finance", [{"effect": "allow", "subject_type": "department", "subject_value": "fin\tance"}],
+         "Invalid access rules"),
+        ("finance", [{"effect": "allow", "subject_type": "department", "subject_value": "finance\u2003"}],
+         "Invalid access rules"),
+    ],
+    ids=["control-character", "edge-non-ascii-space", "only-spaces", "rule-with-control-character",
+         "rule-with-edge-non-ascii-space"],
+)
+def test_departments_that_would_not_compare_alike_are_refused(
+    client, sign_in_as, services, storage_dir, migrated_engine, department, rules, detail
+):
+    sign_in_as("user_admin")
+
+    response = upload(client, department=department, rules=rules)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}
+    assert stored_files(storage_dir) == []
+    assert document_count(migrated_engine) == 0
+
+
 def test_empty_rules_do_not_grant_the_owning_department_access(client, sign_in_as, services):
     sign_in_as("user_admin")
     document_id = upload(client, department="finance", rules=[]).json()["id"]

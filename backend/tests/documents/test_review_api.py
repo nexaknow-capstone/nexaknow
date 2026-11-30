@@ -93,7 +93,7 @@ def test_super_admin_can_replace_the_proposed_rules(client, sign_in_as, pending,
     response = client.post(
         f"/documents/{pending}/approve",
         json={"access_rules": [
-            {"effect": "allow", "subject_type": "department", "subject_value": " hr "},
+            {"effect": "allow", "subject_type": "department", "subject_value": " HR\t"},
         ]},
     )
 
@@ -131,6 +131,8 @@ def test_null_rules_keep_the_proposed_rules(client, sign_in_as, pending, migrate
         [{"effect": "allow", "subject_type": "role", "subject_value": "auditor"}],
         [{"effect": "maybe", "subject_type": "department", "subject_value": "it"}],
         [{"effect": "allow", "subject_type": "department", "subject_value": "  "}],
+        [{"effect": "deny", "subject_type": "department", "subject_value": "fin\x01ance"}],
+        [{"effect": "deny", "subject_type": "department", "subject_value": "\u00a0finance"}],
         [{"effect": "allow", "subject_type": "department", "subject_value": "it"}] * 51,
         "finance",
     ],

@@ -9,6 +9,7 @@ from app.documents.domain.access_policy import (
     ActorRole,
     Principal,
     can_view,
+    canonical_department,
 )
 from app.documents.domain.deletion import (
     Deletion,
@@ -81,6 +82,10 @@ class Document:
     def __post_init__(self) -> None:
         if not self.owning_department or not self.uploaded_by:
             raise ValueError("Documents need an owning department and an uploader")
+        # compared with the caller's department (Manager scope), so it uses
+        # the same canonical form; validated where it is written
+        # (access_policy.normalize_department), never on read
+        object.__setattr__(self, "owning_department", canonical_department(self.owning_department))
         for moment in (self.uploaded_at, self.reviewed_at):
             if moment is not None and moment.tzinfo is None:
                 raise ValueError("Document times must be timezone-aware")
@@ -204,7 +209,7 @@ def is_retrievable_for(document: Document, principal: Principal) -> bool:
 def check_upload_allowed(uploader: Principal, owning_department: str) -> None:
     if uploader.role is ActorRole.EMPLOYEE:
         raise UploadNotAllowed(uploader.user_id)
-    if uploader.role is ActorRole.MANAGER and owning_department != uploader.department:
+    if uploader.role is ActorRole.MANAGER and canonical_department(owning_department) != uploader.department:
         raise UploadNotAllowed(uploader.user_id)
 
 
