@@ -19,6 +19,8 @@ class FakeClient:
     sent: list[dict] = []
     fail: Exception | None = None
     reply: str | None = "The budget is 5000 euros [1]."
+    finish_reason: object = "stop"
+    usage: object = None
 
     def __init__(self, **options):
         FakeClient.created.append(options)
@@ -29,13 +31,15 @@ class FakeClient:
         if FakeClient.fail is not None:
             raise FakeClient.fail
         message = SimpleNamespace(content=FakeClient.reply)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        choice = SimpleNamespace(message=message, finish_reason=FakeClient.finish_reason)
+        return SimpleNamespace(choices=[choice], usage=FakeClient.usage)
 
 
 @pytest.fixture(autouse=True)
 def client(monkeypatch):
     FakeClient.created, FakeClient.sent = [], []
     FakeClient.fail, FakeClient.reply = None, "The budget is 5000 euros [1]."
+    FakeClient.finish_reason, FakeClient.usage = "stop", None
     monkeypatch.setattr(openai, "OpenAI", FakeClient)
     return FakeClient
 
@@ -92,4 +96,41 @@ def test_provider_errors_become_unavailable_without_the_key_or_the_prompt(caplog
     assert str(raised.value) == "RuntimeError"
     assert "chat completion failed: RuntimeError" in caplog.text
     assert SECRET not in caplog.text and SECRET not in str(raised.value)
+    assert "CONFIDENTIAL-SYNTHETIC-MARKER" not in caplog.text
+
+
+# restricted answer diagnostics (docs/decisions/0032): why the provider
+# stopped and how many tokens it used, never the prompt, the reply or the key
+def diagnostics(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app.ai.diagnostics"]
+
+
+def test_the_completion_log_holds_the_finish_reason_and_token_counts_only(caplog):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+    FakeClient.finish_reason = "length"
+    FakeClient.usage = SimpleNamespace(
+        completion_tokens=700, completion_tokens_details=SimpleNamespace(reasoning_tokens=120)
+    )
+
+    OpenAIChat.for_gemini(SECRET, "gemini-3.5-flash-lite", "minimal").complete(
+        "rules", "CONFIDENTIAL-SYNTHETIC-MARKER", 700
+    )
+
+    assert diagnostics(caplog) == ["chat completion: finish_reason=length completion_tokens=700 reasoning_tokens=120"]
+    assert "CONFIDENTIAL-SYNTHETIC-MARKER" not in caplog.text
+    assert "5000" not in caplog.text and SECRET not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "logged"),
+    [("Stop: the reply mentions CONFIDENTIAL-SYNTHETIC-MARKER", "other"), (None, "none"), (3, "other")],
+)
+def test_an_unexpected_finish_reason_or_missing_usage_is_logged_safely(caplog, finish_reason, logged):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+    FakeClient.finish_reason = finish_reason
+    FakeClient.usage = SimpleNamespace(completion_tokens="many", completion_tokens_details=None)
+
+    OpenAIChat(SECRET, "gpt-model").complete("rules", "question", 700)
+
+    assert diagnostics(caplog) == [f"chat completion: finish_reason={logged} completion_tokens=- reasoning_tokens=-"]
     assert "CONFIDENTIAL-SYNTHETIC-MARKER" not in caplog.text

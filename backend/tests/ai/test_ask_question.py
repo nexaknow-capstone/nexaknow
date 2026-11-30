@@ -1,11 +1,15 @@
+import logging
 from uuid import uuid4
 
 import pytest
 
+import app.ai.application.ask_question as ask_question_module
 from app.ai.application.ask_question import (
+    HISTORY_DISCOUNT,
     SYSTEM_PROMPT,
     CopilotUnavailable,
     EvidenceOrderReranker,
+    _retrieve,
     _select,
     ask_question,
 )
@@ -13,6 +17,7 @@ from app.ai.application.ports import ChatUnavailable
 from app.ai.domain.answers import (
     INSUFFICIENT_EVIDENCE,
     InvalidQuestion,
+    Rejection,
     Route,
     Source,
     ground,
@@ -388,7 +393,7 @@ def test_grouped_and_separate_citations_ground_an_answer(reply):
     "reply", ["True [1] and [9].", "The code is X [1, 9].", "A [7, 2, 9, 4].", "A [1]. B [8, 9]."]
 )
 def test_any_citation_to_a_missing_source_refuses_the_whole_answer(reply):
-    assert ground(reply, SIX) == refusal(context=tuple(SIX))
+    assert ground(reply, SIX) == refusal(context=tuple(SIX), rejection=Rejection("unknown_source"))
 
 
 # every number and code in a cited sentence must be in the sources it cites
@@ -723,6 +728,108 @@ def test_chunks_from_both_searches_are_ordered_by_similarity(fake_audit_log):
     assert [user.index(f"text {p}") for p in (5, 6, 0, 1)] == sorted(user.index(f"text {p}") for p in (5, 6, 0, 1))
 
 
+# the weighted merge (docs/decisions/0033): each search is checked against
+# the threshold on its raw similarity; then a chunk from the search with the
+# previous question ranks by its similarity minus HISTORY_DISCOUNT, so the
+# previous topic outranks the new question's own evidence only when clearly
+# more similar
+FOLLOW_UP = [Message(0, Speaker.USER, "How many days can employees carry over?")]
+
+
+def retrieve(standalone, contextual=None, history=FOLLOW_UP, min_similarity=0.60):
+    return _retrieve(
+        "Who approves annual leave requests?", [DOC], Knowledge(standalone, contextual),
+        Embeddings(min_similarity=min_similarity), EvidenceOrderReranker(), history if contextual is not None else [],
+    )
+
+
+def similarities(pairs):
+    return [evidence(position, similarity) for position, similarity in pairs]
+
+
+# the recorded failure (2026-11-30, local synthetic HR policy after the
+# reindex): after a carryover question, carryover chunks lifted by the
+# search with the previous question pushed section 5.3 (position 11) to 7th.
+# Position 8's similarity with the previous question was at most 0.767 and
+# is not recorded; 0.760 stands for it
+RECORDED_STANDALONE = similarities([
+    (8, 0.767), (11, 0.759), (28, 0.752), (29, 0.746), (0, 0.739), (12, 0.737),
+    (9, 0.736), (5, 0.733), (30, 0.729), (2, 0.724), (7, 0.720), (14, 0.719),
+])
+RECORDED_CONTEXTUAL = similarities([
+    (30, 0.814), (17, 0.796), (5, 0.783), (18, 0.783), (8, 0.760), (28, 0.766),
+    (29, 0.759), (9, 0.754), (27, 0.748), (12, 0.747), (31, 0.746), (0, 0.746),
+])
+
+
+def test_the_recorded_failure_now_sends_section_5_3(monkeypatch):
+    chosen = positions(retrieve(RECORDED_STANDALONE, RECORDED_CONTEXTUAL))
+
+    assert len(chosen) == 6
+    assert chosen[:3] == [8, 30, 11]
+
+    # without the discount it is the failure that was measured
+    monkeypatch.setattr(ask_question_module, "HISTORY_DISCOUNT", 0.0)
+    assert 11 not in positions(retrieve(RECORDED_STANDALONE, RECORDED_CONTEXTUAL))
+
+
+def test_the_new_questions_own_results_are_unchanged():
+    alone = retrieve(RECORDED_STANDALONE)
+    with_history = retrieve(RECORDED_STANDALONE, similarities([(17, 0.70)]))
+
+    assert positions(alone) == [8, 11, 28, 29, 0, 12]
+    assert [c.similarity for c in alone] == [0.767, 0.759, 0.752, 0.746, 0.739, 0.737]
+    assert positions(with_history) == positions(alone)
+    assert [c.similarity for c in with_history] == [c.similarity for c in alone]
+
+
+def test_a_clearly_more_similar_result_from_the_previous_question_still_leads():
+    chosen = retrieve(similarities([(0, 0.70)]), similarities([(5, 0.80)]))
+
+    assert positions(chosen) == [5, 0]
+
+
+# the follow-up measured in docs/decisions/0028: "¿y si no cumplo ese
+# plazo?" found its topic at 0.776 only with the previous question; its own
+# best match was about 0.63
+def test_a_genuine_follow_up_keeps_its_previous_topic_first():
+    standalone = similarities([(20, 0.63), (21, 0.62), (22, 0.61)])
+    contextual = similarities([(13, 0.776), (14, 0.74), (15, 0.70)])
+
+    assert positions(retrieve(standalone, contextual)) == [13, 14, 15, 20, 21, 22]
+
+
+# the discount orders; it never decides what is evidence
+def test_a_result_from_the_previous_question_at_0_61_is_still_evidence():
+    chosen = retrieve(similarities([(0, 0.40)]), similarities([(5, 0.61)]))
+
+    assert positions(chosen) == [5]
+    assert chosen[0].similarity == pytest.approx(0.61 - HISTORY_DISCOUNT)
+
+
+def test_results_below_the_threshold_are_still_rejected():
+    assert retrieve(similarities([(0, 0.59)]), similarities([(5, 0.59)])) == []
+    # each search on its own raw similarity: 0.59 alone does not pass, 0.61
+    # with the previous question does
+    assert positions(retrieve(similarities([(5, 0.59)]), similarities([(5, 0.61)]))) == [5]
+
+
+def test_a_code_match_still_comes_first():
+    standalone = [evidence(0, 0.40, keyword=True), evidence(1, 0.70)]
+
+    assert positions(retrieve(standalone, similarities([(5, 0.95)]))) == [0, 5, 1]
+
+
+def test_a_chunk_found_by_both_searches_is_kept_once_with_its_better_rank():
+    shared_stronger_alone = retrieve(similarities([(5, 0.70)]), similarities([(5, 0.72)]))
+    shared_stronger_with_history = retrieve(similarities([(5, 0.70)]), similarities([(5, 0.80)]))
+
+    assert positions(shared_stronger_alone) == [5]
+    assert shared_stronger_alone[0].similarity == 0.70
+    assert positions(shared_stronger_with_history) == [5]
+    assert shared_stronger_with_history[0].similarity == pytest.approx(0.75)
+
+
 # context selection: the best chunks in order, at most MAX_SOURCES, never
 # over the character budget; a chunk that does not fit is skipped, not the
 # end of the selection
@@ -782,3 +889,178 @@ def test_audit_records_no_question_or_answer_text(fake_audit_log):
 
     event = fake_audit_log.events[0]
     assert "salary" not in f"{event.action}{event.target_id}"
+
+
+# restricted answer diagnostics (docs/decisions/0032): every refusal of the
+# model's reply records why, as a fixed code, counts per kind and the
+# sentence position; accepted answers record nothing, and the decisions and
+# the text shown are exactly those of the checks before
+
+TRAVEL_POLICY = [Source(
+    1, DOC, "Budget.pdf", "page 1", "",
+    "Travel budget: 5000 euros. Every trip must be approved in advance by the line manager of the traveller.",
+)]
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason", "kinds", "sentence"),
+    [
+        ("", "empty_reply", (), None),
+        ("DOCUMENTS\n", "empty_reply", (), None),
+        ("GENERAL\n[1]", "empty_reply", (), None),
+        ("DOCUMENTS\nThe budget is 5000 euros.", "no_citation", (), None),
+        ("DOCUMENTS\nThe budget is 5000 euros [4].", "unknown_source", (), None),
+        ("DOCUMENTS\nThe budget is 9999 euros [1].", "cited_sentence_unsupported", (("number", 1),), 1),
+        ("DOCUMENTS\nThe budget is 5000 euros [1]. It rose to 7000 in 2025.", "uncited_sentence_specifics",
+         (("number", 2),), 2),
+        ("DOCUMENTS\nThe budget is 5000 euros [1]. Every trip must be approved in advance by the line manager.",
+         "uncited_sentence_from_source", (("passage", 4),), 2),
+        ("NOT_FOUND\nNot found; see https://intranet.example/budget for details.", "not_found_not_plain", (), None),
+        ("GENERAL\nTravel budgets are often 5000 euros.", "general_from_source", (("number", 1),), None),
+    ],
+)
+def test_every_refusal_carries_its_reason_code(reply, reason, kinds, sentence):
+    answer = interpret(reply, TRAVEL_POLICY, "What is the travel budget?")
+
+    assert (answer.grounded, answer.sources, answer.text) == (False, (), INSUFFICIENT_EVIDENCE)
+    assert answer.rejection == Rejection(reason, kinds, sentence)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "DOCUMENTS\nThe budget is 5000 euros [1].",
+        "GENERAL\nA travel budget caps what a trip may cost.",
+        "NOT_FOUND\nI could not find that in your documents.",
+    ],
+)
+def test_answers_that_are_shown_carry_no_rejection(reply):
+    assert interpret(reply, TRAVEL_POLICY, "What is the travel budget?").rejection is None
+
+
+def diagnostics(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "app.ai.diagnostics"]
+
+
+def test_the_answer_log_holds_codes_and_counts_but_no_text_figures_or_names(fake_audit_log, caplog):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+
+    ask(
+        Knowledge(BUDGET), Model("DOCUMENTS\nThe budget is 9999 euros [1]."), fake_audit_log,
+        question="Is the secret budget 9999 euros?",
+    )
+
+    [message] = diagnostics(caplog)
+    assert message == (
+        "copilot answer: mode=documents grounded=False sources=1 cited=0 "
+        "reason=cited_sentence_unsupported kinds=number:1 sentence=1"
+    )
+    for private in ("9999", "5000", "secret", "budget", "euros", "Budget.pdf", str(DOC), "user_employee"):
+        assert private not in message
+
+
+def test_a_shown_answer_is_logged_without_a_reason(fake_audit_log, caplog):
+    caplog.set_level(logging.INFO, logger="app.ai.diagnostics")
+
+    ask(Knowledge(BUDGET), Model(), fake_audit_log)
+
+    assert diagnostics(caplog) == [
+        "copilot answer: mode=documents grounded=True sources=1 cited=1 reason=none kinds= sentence=-"
+    ]
+
+
+# answers about the user's own case (docs/decisions/0032): the rule is cited
+# with the source's own figures, the user's figures go in an uncited
+# sentence, and ground() is unchanged, G1 included. Synthetic policy text,
+# chunked as the heading-aware chunker does (heading first) and, for
+# comparison, as before (heading cut off)
+
+SECONDARY_APPROVAL = (
+    "A second approval is required where any of the following applies: | Condition | Second approver | "
+    "| Request of 15 or more consecutive working days | Head of Department | "
+    "| Request that takes the balance negative | Head of Department | "
+    "| Request within a declared peak period | Site Operations Manager |"
+)
+WITH_HEADING = [Source(1, DOC, "Leave_Policy.txt", "section 5.3", "", "5.3 Secondary approval\n\n" + SECONDARY_APPROVAL)]
+WITHOUT_HEADING = [Source(1, DOC, "Leave_Policy.txt", None, "", "approval\n\n" + SECONDARY_APPROVAL)]
+SECTION_QUESTION = "According to section 5.3, when is a second approval required for annual leave requests?"
+CASE_QUESTION = (
+    "An employee requests 16 consecutive days of annual leave during a declared peak period. Who needs to "
+    "approve the request, and what happens if the employee's balance is insufficient?"
+)
+SECTION_ANSWER = (
+    "DOCUMENTS\nAccording to section 5.3, a second approval is required for requests of 15 or more consecutive "
+    "working days, requests that take the balance negative, and requests within a declared peak period [1]."
+)
+
+
+def test_a_section_reference_passes_when_the_heading_is_in_the_cited_chunk():
+    answer = interpret(SECTION_ANSWER, WITH_HEADING, SECTION_QUESTION)
+
+    assert answer.grounded
+    assert [s.location for s in answer.sources] == ["section 5.3"]
+
+
+# the same answer was refused while the heading sat in another chunk: the
+# user's "5.3" cannot support a cited sentence (G1)
+def test_a_section_reference_is_refused_when_the_cited_chunk_lacks_the_heading():
+    answer = interpret(SECTION_ANSWER, WITHOUT_HEADING, SECTION_QUESTION)
+
+    assert not answer.grounded
+    assert answer.rejection == Rejection("cited_sentence_unsupported", (("number", 1),), 1)
+
+
+def test_user_figures_in_an_uncited_sentence_with_the_rule_cited_are_shown():
+    reply = (
+        "DOCUMENTS\nYour request is for 16 consecutive days. Requests of 15 or more consecutive working days "
+        "need a second approval from the Head of Department [1]."
+    )
+
+    assert interpret(reply, WITH_HEADING, CASE_QUESTION).grounded
+
+
+def test_user_figures_inside_a_cited_sentence_are_still_refused():
+    reply = "DOCUMENTS\nA 16-day request needs a second approval from the Head of Department [1]."
+
+    answer = interpret(reply, WITH_HEADING, CASE_QUESTION)
+
+    assert not answer.grounded
+    assert answer.rejection.reason == "cited_sentence_unsupported"
+
+
+@pytest.mark.parametrize(
+    ("question", "reply"),
+    [
+        (CASE_QUESTION, "DOCUMENTS\nRequests of 10 or more consecutive working days need a second approval [1]."),
+        (CASE_QUESTION, "DOCUMENTS\nThe rule is cited [1]. Requests of 20 or more days need the Head of People."),
+        ("Is a second approval needed from 30 days?", "DOCUMENTS\nYes, a second approval is needed from 30 days [1]."),
+        (CASE_QUESTION, "DOCUMENTS\nYour request exceeds the threshold by 1 day [1]."),
+    ],
+    ids=["fabricated threshold", "invented uncited figure", "confirmed leading figure", "calculated figure"],
+)
+def test_fabricated_thresholds_leading_figures_and_calculations_are_refused(question, reply):
+    assert not interpret(reply, WITH_HEADING, question).grounded
+
+
+def test_a_multi_condition_answer_citing_each_rule_is_grounded():
+    reply = (
+        "DOCUMENTS\nYour request is for 16 consecutive days during a declared peak period. "
+        "Requests of 15 or more consecutive working days need a second approval from the Head of Department [1]. "
+        "Requests within a declared peak period need a second approval from the Site Operations Manager [1]. "
+        "A request that takes the balance negative also needs the Head of Department [1]."
+    )
+
+    answer = interpret(reply, WITH_HEADING, CASE_QUESTION)
+
+    assert answer.grounded
+    assert [s.number for s in answer.sources] == [1]
+
+
+def test_the_prompt_tells_the_model_to_keep_user_figures_out_of_cited_sentences():
+    instruction = (
+        "In a sentence with a citation, state only what the cited sources say, with their figures exactly as "
+        "written. Put the user's own figures or circumstances in a separate sentence without a citation. Do not "
+        "calculate new figures: state the rule and say whether the user's case meets it."
+    )
+
+    assert instruction in " ".join(SYSTEM_PROMPT.split())

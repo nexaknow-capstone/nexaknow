@@ -2,7 +2,16 @@
 
 - **Status:** Accepted (Martin, 2026-11-28). Superseded in part by 0029:
   a grounded answer is also stored with every document the model was
-  given, not only the cited ones, and hidden once any of them is revoked
+  given, not only the cited ones, and hidden once any of them is revoked.
+  Superseded in part by 0032: the prompt asks for the user's own figures in
+  an uncited sentence and the sources' figures, as written, in cited ones;
+  a refused reply records a reason code for diagnostics, without changing
+  the checks.
+  Superseded in part by 0033: each search is checked against the threshold
+  on its raw similarity, then the search with the previous question is
+  ranked with a provisional discount of 0.05, so the previous topic no
+  longer outranks the new question's own evidence unless clearly more
+  similar
 - **Date:** 2026-11-23
 - **Supersedes:** 0026; in part 0022 and 0024. The amendment to
   specification decisions 42 and 44 proposed in 0026 is still pending

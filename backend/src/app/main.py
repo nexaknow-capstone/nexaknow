@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -43,6 +44,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await worker
     engine.dispose()
 
+
+# the Copilot's restricted answer diagnostics (docs/decisions/0032) are the
+# only INFO lines printed; every other log keeps its current behaviour
+_diagnostics = logging.getLogger("app.ai.diagnostics")
+if not _diagnostics.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    _diagnostics.addHandler(_handler)
+_diagnostics.setLevel(logging.INFO)
 
 app = FastAPI(title="Secure Enterprise AI Copilot", lifespan=lifespan)
 app.include_router(identity_router)

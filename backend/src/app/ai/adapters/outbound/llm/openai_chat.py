@@ -1,8 +1,13 @@
 import logging
+import re
 
 from app.ai.application.ports import ChatUnavailable
 
 logger = logging.getLogger(__name__)
+# restricted answer diagnostics (docs/decisions/0032): why the provider
+# stopped and how many tokens it used; never the prompt or the reply
+DIAGNOSTICS = logging.getLogger("app.ai.diagnostics")
+_REASON = re.compile(r"[a-z_]{1,32}")
 
 # Google's OpenAI-compatible endpoint (docs/decisions/0025). Fixed here, so
 # a Gemini key can only ever be sent to Google
@@ -48,4 +53,22 @@ class OpenAIChat:
             logger.warning("chat completion failed: %s", type(error).__name__)
             raise ChatUnavailable(type(error).__name__) from None
         choice = response.choices[0] if response.choices else None
+        _log_completion(choice, getattr(response, "usage", None))
         return (choice.message.content or "") if choice else ""
+
+
+# finish_reason is a short provider code ("stop", "length"); anything else is
+# logged as "other", and token counts only when they are numbers
+def _log_completion(choice: object, usage: object) -> None:
+    reason = getattr(choice, "finish_reason", None)
+    if not (isinstance(reason, str) and _REASON.fullmatch(reason)):
+        reason = "none" if reason is None else "other"
+    details = getattr(usage, "completion_tokens_details", None)
+    completion = getattr(usage, "completion_tokens", None)
+    reasoning = getattr(details, "reasoning_tokens", None)
+    DIAGNOSTICS.info(
+        "chat completion: finish_reason=%s completion_tokens=%s reasoning_tokens=%s",
+        reason,
+        completion if isinstance(completion, int) else "-",
+        reasoning if isinstance(reasoning, int) else "-",
+    )

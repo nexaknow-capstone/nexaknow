@@ -141,6 +141,27 @@ def test_provider_outages_fail_and_are_retried(factory, storage, seed):
     assert (final.state, final.attempts) == (IndexState.INDEXED, 2)
 
 
+# numbered headings stay with their content when a document is indexed
+# (docs/decisions/0032); a plain-text document gets section locations
+def test_indexed_chunks_keep_their_section_headings(factory, storage, seed):
+    paragraphs = ["5.2 Grounds for declining", "Grounds " + "reason " * 160,
+                  "5.3 Secondary approval", "A second approval is required where any of the following applies:",
+                  "| Request of 15 or more consecutive working days | Head of Department |"]
+    seed("\n\n".join(paragraphs), name="policy.txt")
+
+    index_pending(factory, storage, FakeEmbeddings())
+
+    with factory() as session:
+        stored = session.execute(
+            select(DocumentChunkRecord.content, DocumentChunkRecord.location).order_by(DocumentChunkRecord.position)
+        ).all()
+    [table] = [row for row in stored if "Request of 15 or more consecutive" in row.content]
+    assert table.content.startswith("5.3 Secondary approval\n\nA second approval is required")
+    assert table.location == "section 5.3"
+    assert [row.location for row in stored] == ["section 5.2", "section 5.3"]
+    assert all(not row.content.endswith(("5.3 Secondary approval", "applies:")) for row in stored)
+
+
 def test_reindexing_replaces_chunks_rather_than_adding(factory, storage, seed, migrated_engine):
     document = seed("Travel budget rules")
     index_pending(factory, storage, FakeEmbeddings())

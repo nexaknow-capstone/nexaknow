@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from uuid import UUID
 
@@ -25,6 +26,15 @@ from app.knowledge.application.ports import (
 ASK_ACTION = "ai.ask"
 CANDIDATES = 12
 MAX_ANSWER_TOKENS = 700
+# a chunk found by the search with the previous question must be this much
+# more similar than the new question's own matches to rank above them;
+# ordering only, never the evidence threshold. Provisional
+# (docs/decisions/0033)
+HISTORY_DISCOUNT = 0.05
+
+# restricted answer diagnostics (docs/decisions/0032): fixed codes and counts
+# only, never the question, the answer, figures, document text, names or ids
+DIAGNOSTICS = logging.getLogger("app.ai.diagnostics")
 
 
 class CopilotUnavailable(Exception):
@@ -36,7 +46,9 @@ class CopilotUnavailable(Exception):
 # user's organization, in any language, and marks its reply so the backend
 # can enforce citations. Instructions are kept apart from retrieved content
 # (specification §13, decision 82): documents arrive inside <source> blocks
-# marked as untrusted data, never as instructions
+# marked as untrusted data, never as instructions. Cited sentences carry only
+# the sources' own figures, and the user's figures go in an uncited sentence,
+# the shape ground() accepts (docs/decisions/0032)
 SYSTEM_PROMPT = """You are NexaKnow, the assistant of a secure enterprise knowledge application.
 Reply naturally and briefly, in the language of the user's latest message.
 The user message contains the question and, when any were found, numbered
@@ -53,6 +65,10 @@ it. Cite every statement taken from a source with its number in square
 brackets, like [1] or [2]: every sentence that uses a source carries its own
 citation. You may add general explanations without citations, but never state
 anything about the organization that the sources do not say.
+In a sentence with a citation, state only what the cited sources say, with
+their figures exactly as written. Put the user's own figures or circumstances
+in a separate sentence without a citation. Do not calculate new figures: state
+the rule and say whether the user's case meets it.
 NOT_FOUND - the message is about the user's organization but the sources do not
 answer it. Say in one or two short sentences that you could not find it in the
 documents the user can access, without any detail from the sources, and do not
@@ -113,7 +129,14 @@ def _select(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
 # back by it. Codes are looked up once, from the new question alone: the
 # search with the previous question is semantic only. After a change of
 # topic it still finds the previous topic's chunks (docs/decisions/0028,
-# known limitation)
+# known limitation).
+# Each search's results are checked against the evidence threshold on their
+# raw similarity first. Only then are the previous question's results
+# discounted by HISTORY_DISCOUNT, so for ordering a chunk counts as
+# max(similarity to the new question, similarity with the previous question
+# − HISTORY_DISCOUNT): the previous topic no longer outranks the new
+# question's own evidence unless it is clearly more similar
+# (docs/decisions/0033)
 def _retrieve(
     question: str,
     authorized_ids: list[UUID],
@@ -126,14 +149,24 @@ def _retrieve(
         return []
     previous = [m.text for m in history if m.speaker is Speaker.USER][-1:]
     found: dict[tuple[UUID, int], RetrievedChunk] = {}
-    searches = [(question, question), *((f"{p}\n{question}", "") for p in previous)]
-    for query, keyword_text in searches:
-        for c in knowledge.search(authorized_ids, keyword_text, embeddings.embed_query(query), CANDIDATES):
-            found[(c.document_id, c.position)] = _best(found.get((c.document_id, c.position)), c)
-    return _select(_evidence(reranker.rerank(question, list(found.values())), embeddings.min_similarity))
+    searches = [(question, question, 0.0), *((f"{p}\n{question}", "", HISTORY_DISCOUNT) for p in previous)]
+    for query, keyword_text, discount in searches:
+        results = knowledge.search(authorized_ids, keyword_text, embeddings.embed_query(query), CANDIDATES)
+        for c in _evidence(results, embeddings.min_similarity):
+            found[(c.document_id, c.position)] = _best(found.get((c.document_id, c.position)), _discounted(c, discount))
+    return _select(reranker.rerank(question, list(found.values())))
 
 
-# one chunk found by both searches keeps the better of each measure
+# the similarity a chunk is ranked by; it is no longer the raw similarity,
+# which has already been checked against the threshold
+def _discounted(chunk: RetrievedChunk, discount: float) -> RetrievedChunk:
+    if not discount or chunk.similarity is None:
+        return chunk
+    return replace(chunk, similarity=chunk.similarity - discount)
+
+
+# one chunk found by both searches is kept once, with the better of each
+# measure
 def _best(kept: RetrievedChunk | None, new: RetrievedChunk) -> RetrievedChunk:
     if kept is None:
         return new
@@ -203,11 +236,28 @@ def ask_question(
     # every answer, grounded or not, carries every source the model was
     # given, so it can be hidden if any of them is revoked
     # (docs/decisions/0029)
-    return replace(interpret(text or "", sources, user_text), context=tuple(sources))
+    answer = replace(interpret(text or "", sources, user_text), context=tuple(sources))
+    _log_answer(answer, len(sources))
+    return answer
+
+
+def _log_answer(answer: Answer, given: int) -> None:
+    rejection = answer.rejection
+    DIAGNOSTICS.info(
+        "copilot answer: mode=%s grounded=%s sources=%d cited=%d reason=%s kinds=%s sentence=%s",
+        answer.route.value,
+        answer.grounded,
+        given,
+        len(answer.sources),
+        rejection.reason if rejection else "none",
+        ",".join(f"{kind}:{count}" for kind, count in rejection.kinds) if rejection else "",
+        rejection.sentence if rejection and rejection.sentence else "-",
+    )
 
 
 # orders chunks by the evidence retrieval already measured: an exact code
-# match first, then by cosine similarity to the question, highest first.
+# match first, then by cosine similarity to the question, highest first
+# (for the search with the previous question, after its discount).
 # Similarity, unlike a search's rank, compares chunks found by different
 # searches. Ties keep their retrieval order. This is not semantic
 # reranking: it reads no text and adds no relevance judgement; a model-based
