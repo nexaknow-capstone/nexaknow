@@ -27,7 +27,7 @@ describe('AppShell header', () => {
     renderShell()
 
     expect(screen.getByText('Martin Merino')).toBeInTheDocument()
-    expect(screen.getByText('CEO · it')).toBeInTheDocument()
+    expect(screen.getByText('CEO · IT')).toBeInTheDocument()
     // the badge still shows the security role, not the title
     expect(screen.getByText('Super Admin')).toBeInTheDocument()
   })
@@ -35,7 +35,7 @@ describe('AppShell header', () => {
   it('shows only the department when there is no job title', () => {
     renderShell(MANAGER)
 
-    expect(screen.getByText('finance')).toBeInTheDocument()
+    expect(screen.getByText('Finance')).toBeInTheDocument()
     expect(screen.queryByText(/·/)).not.toBeInTheDocument()
   })
 
@@ -44,7 +44,7 @@ describe('AppShell header', () => {
   it('never lets the title change what the role allows', () => {
     renderShell({ ...CEO, role: 'employee' })
 
-    expect(screen.getByText('CEO · it')).toBeInTheDocument()
+    expect(screen.getByText('CEO · IT')).toBeInTheDocument()
     expect(screen.queryByText('Super Admin')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Users|Audit log/ })).not.toBeInTheDocument()
   })
