@@ -101,3 +101,27 @@ def test_role_rule_with_unknown_role_is_rejected():
 )
 def test_manager_rule_scope(rule, subject_department, expected):
     assert rule_within_manager_scope(rule, "finance", subject_department) is expected
+
+
+# Identity normalises a user's department to lowercase (identity/domain/users.py),
+# but access rule subject values are only trimmed, so the two sides can disagree
+# on case. docs/runbooks/demo-account-provisioning.md states that "Finance" and
+# "finance" are the same department; these hold the code to that.
+
+
+def test_allow_rule_matches_department_whatever_its_case():
+    assert can_view([allow(SubjectType.DEPARTMENT, "Finance")], ALICE)
+
+
+def test_deny_rule_denies_whatever_its_case():
+    # the serious direction. A deny rule that fails to match fails OPEN:
+    # it never reaches `applicable`, so the broader allow is all that remains
+    rules = [allow(SubjectType.ROLE, "employee"), deny(SubjectType.DEPARTMENT, "Finance")]
+
+    assert not can_view(rules, ALICE)
+
+
+def test_manager_scope_accepts_own_department_whatever_its_case():
+    rule = allow(SubjectType.DEPARTMENT, "Finance")
+
+    assert rule_within_manager_scope(rule, "finance", None) is True
