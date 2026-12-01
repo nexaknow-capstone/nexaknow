@@ -33,7 +33,8 @@ export function Input({
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
-        className="rounded border border-line px-3 py-2 text-sm min-h-11"
+        // 16px text on phones, 14px from the small breakpoint (design guide)
+        className="rounded-lg border border-line bg-card px-3 py-2 text-base text-ink min-h-11 sm:text-sm"
       />
       {error && (
         <p id={errorId} className="text-sm text-deny">

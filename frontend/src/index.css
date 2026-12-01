@@ -1,19 +1,42 @@
 @import "tailwindcss";
 @import "tailwindcss";
 
+/* The redesign's tokens (design guide, 2026-11-14). The existing names are
+   kept so every screen picks up the new palette; contrast values are the
+   guide's measurements. No screen writes a hex value by hand. */
 @theme {
-  --color-ink: #16202C;
-  --color-muted: #5A6B7B;
-  --color-faint: #5E6B75;      /* 5.5:1 on white, 5.2:1 on paper — lightest text permitted */
-  --color-line: #7F8D9C;
-    --color-brand: #0D5C4B;
-    --color-brand-soft: #E3EFEB;
-  --color-focus: #8A4B00;
-  --color-deny: #B23A48;
-  --color-ok: #1F7A5C;
+  --color-ink: #191d24;         /* 16.9:1 on card, 15.26:1 on page */
+  --color-muted: #5e6169;       /* 6.2:1 on card, 5.59:1 on page, 4.89:1 on selected */
+  --color-faint: #5e6169;       /* same as muted: the lightest text permitted */
+  --color-line: #83878e;        /* control border, 3.61:1 on card */
+  --color-brand: #3d444d;       /* graphite: main button, logo, avatars; white on it 9.85:1 */
+  --color-brand-hover: #1f2328;
+  --color-brand-soft: #e7e4df;  /* selected: active nav item, selected row, active filter */
+  --color-focus: #9a4b00;       /* 6.21:1 on card, 5.61:1 on page */
+  --color-deny: #8a3312;        /* restricted, 8.19:1 on card */
+  --color-ok: #1d6b34;          /* success status words, 6.55:1 on card */
   --color-warn: #8A5300;
-  --color-paper: #F7F8FA;
-    --font-wordmark: "Space Grotesk", system-ui, sans-serif;
+  --color-paper: #f5f3f0;       /* page and sidebar */
+  --color-card: #ffffff;
+  --color-card-border: #dcd9d4; /* card edges and section dividers */
+  --color-row: #ebe8e4;         /* lines between rows inside a card */
+
+  /* department markers, always shown beside the department's name; any
+     other department uses the control-border grey (--color-line) */
+  --color-dept-finance: #1e3a8a;
+  --color-dept-hr: #c026d3;
+  --color-dept-it: #0891b2;
+  --color-dept-operations: #c2740a;
+
+  /* the system font stack: no web font to load */
+  --font-wordmark: ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+  }
 }
 
 :focus-visible {
