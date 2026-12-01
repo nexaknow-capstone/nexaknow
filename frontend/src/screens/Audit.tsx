@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   MAX_AUDIT_EVENTS,
+  MAX_REPORT_EVENTS,
+  exportAuditReport,
   listAuditEvents,
   type AuditEvent,
   type AuditFilter,
   type AuditOutcome,
+  type ReportFormat,
 } from '../api/audit'
 import { listDeletedDocuments } from '../api/deletion'
 import { listDocuments } from '../api/documents'
@@ -48,6 +51,7 @@ const ACTION_LABELS: Record<string, string> = {
   'ai.ask': 'Copilot question',
   'ai.conversation_read': 'Conversation opened',
   'ai.conversation_delete': 'Conversation deleted',
+  'audit.export': 'Audit report generated',
 }
 
 /** An action's label; one this screen does not know yet is written as
@@ -94,6 +98,88 @@ type Load =
   | { kind: 'loading' }
   | { kind: 'ready'; events: AuditEvent[] }
   | { kind: 'error'; problem: LoadProblem }
+
+type ReportState =
+  | { kind: 'idle' }
+  | { kind: 'choosing' }
+  | { kind: 'generating' }
+  | { kind: 'done'; events: number }
+  | { kind: 'failed'; message: string }
+
+const TOO_MANY_EVENTS = 'More than 10000 events match these filters. Narrow them to export a report.'
+
+function describeReportError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'no-token' || error.status === 401) {
+      return 'Your session has expired. Sign in again to generate a report.'
+    }
+    if (error.status === 403) return 'You do not have access to the audit log.'
+    if (error.status === 429) return 'You have generated 10 reports in the last hour. Try again later.'
+    if (error.status === 422 && error.detail === TOO_MANY_EVENTS) {
+      return `More than ${MAX_REPORT_EVENTS.toLocaleString('en-AU')} events match these filters. Narrow them to generate a report.`
+    }
+  }
+  return 'The report could not be generated. Please try again.'
+}
+
+const TRIGGER =
+  'inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold min-h-11 ' +
+  'disabled:cursor-not-allowed disabled:opacity-60 bg-brand text-white hover:opacity-90'
+
+/**
+ * Generate Report (docs/decisions/0036): a file of every event matching the
+ * screen's active filters, not only the rows shown, built by the backend.
+ * Disabled while there is nothing to report.
+ */
+function ReportButton({ filter, disabled }: { filter: AuditFilter; disabled: boolean }) {
+  const { getToken } = useAuth()
+  const [state, setState] = useState<ReportState>({ kind: 'idle' })
+  const formatsId = useId()
+
+  async function generate(format: ReportFormat) {
+    setState({ kind: 'generating' })
+    try {
+      const report = await exportAuditReport(getToken, filter, format)
+      const url = URL.createObjectURL(report.blob)
+      const link = window.document.createElement('a')
+      link.href = url
+      link.download = report.filename
+      link.click()
+      URL.revokeObjectURL(url)
+      setState({ kind: 'done', events: report.events })
+    } catch (error: unknown) {
+      setState({ kind: 'failed', message: describeReportError(error) })
+    }
+  }
+
+  const generating = state.kind === 'generating'
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <button
+        type="button"
+        className={TRIGGER}
+        disabled={disabled || generating}
+        aria-expanded={state.kind === 'choosing'}
+        aria-controls={formatsId}
+        onClick={() => setState(state.kind === 'choosing' ? { kind: 'idle' } : { kind: 'choosing' })}
+      >
+        {generating ? 'Generating…' : 'Generate Report'}
+      </button>
+      {state.kind === 'choosing' && (
+        <div id={formatsId} role="group" aria-label="Report format" className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => generate('csv')}>CSV</Button>
+          <Button variant="secondary" onClick={() => generate('xlsx')}>Excel (.xlsx)</Button>
+        </div>
+      )}
+      {state.kind === 'done' && (
+        <p role="status" className="text-sm text-ok">
+          Report downloaded ({state.events} {state.events === 1 ? 'event' : 'events'}).
+        </p>
+      )}
+      {state.kind === 'failed' && <p role="alert" className="text-sm text-deny">{state.message}</p>}
+    </div>
+  )
+}
 
 function describeAuditError(error: unknown): LoadProblem {
   if (error instanceof ApiError) {
@@ -319,6 +405,13 @@ export function Audit() {
           </select>
         </div>
       </div>
+
+      {/* a new filter starts a new report: the previous outcome is cleared */}
+      <ReportButton
+        key={JSON.stringify(filter)}
+        filter={filter}
+        disabled={load.kind !== 'ready' || load.events.length === 0}
+      />
 
       {periodProblem && <p role="alert" className="text-sm text-deny">{periodProblem}</p>}
       {filter.department && (

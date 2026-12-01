@@ -36,3 +36,23 @@ class AuditTrail(Protocol):
 # Identity (docs/decisions/0035); None for an actor without an account
 class ActorDirectory(Protocol):
     def department_of(self, actor_id: str) -> str | None: ...
+
+
+# what a report can name, read once per report from what a Super Admin can
+# already see (docs/decisions/0036): people by user id (None when a listed
+# user has no name), and active and soft-deleted documents by id
+@dataclass(frozen=True)
+class ReportLookups:
+    people: dict[str, str | None]
+    documents: dict[str, str]
+    deleted_documents: dict[str, str]
+
+
+class ReportNames(Protocol):
+    def lookups(self, actor_id: str) -> ReportLookups: ...
+
+
+# a per-user limit on report exports; 0 when allowed (and counted),
+# otherwise the seconds until the next export is allowed
+class ExportLimiter(Protocol):
+    def check(self, key: str) -> float: ...

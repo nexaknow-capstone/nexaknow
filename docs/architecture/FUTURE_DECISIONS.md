@@ -333,9 +333,11 @@ additional storage.
 backend process runs, and reset on restart.
 
 **Current situation.** One backend process. Application-level limits exist
-for questions (`AI_QUESTIONS_PER_HOUR`) and deletion requests. Other
-endpoints rely on the AWS WAF rate rule (2,000 requests per 5 minutes per
-IP).
+for questions (`AI_QUESTIONS_PER_HOUR`), deletion requests and audit report
+exports (10 per hour per Super Admin, ADR 0036). Other endpoints rely on the
+AWS WAF rate rule (2,000 requests per 5 minutes per IP). Deferred: with more
+than one instance, each counts its own exports, so a Super Admin could
+export up to 10 reports per hour per instance.
 
 **Options to evaluate.**
 - Keep in-memory limits while there is one instance.

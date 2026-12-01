@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { listAuditEvents } from './audit'
+import { exportAuditReport, listAuditEvents } from './audit'
 
 const token = async () => 'session-token'
 
@@ -114,5 +114,75 @@ describe('listAuditEvents', () => {
     respondWith(403, { detail: 'Audit access not allowed' })
 
     await expect(listAuditEvents(token)).rejects.toMatchObject({ status: 403, detail: null })
+  })
+})
+
+// a report as POST /audit/events/export sends it (docs/decisions/0036)
+function respondWithFile(status: number, headers: Record<string, string>, body: unknown = 'data') {
+  const fetchMock = vi.fn(async () => ({
+    status,
+    ok: status >= 200 && status < 300,
+    headers: new Headers(headers),
+    json: async () => body,
+    blob: async () => new Blob([String(body)]),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+const FILE_HEADERS = {
+  'Content-Type': 'text/csv; charset=utf-8',
+  'Content-Disposition': 'attachment; filename="nexaknow-audit-report-20261130-1805.csv"',
+  'X-Report-Events': '42',
+}
+
+describe('exportAuditReport', () => {
+  it('POSTs the format and the filters in the body, never the URL, and returns the file', async () => {
+    const fetchMock = respondWithFile(200, FILE_HEADERS)
+
+    const report = await exportAuditReport(
+      token,
+      { outcome: 'denied', actor: 'user_2abc', department: 'finance', from: '2026-11-01T00:00:00.000Z', to: undefined },
+      'csv'
+    )
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/audit/events/export')
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer session-token')
+    expect(JSON.parse(init.body as string)).toEqual({
+      format: 'csv', outcome: 'denied', actor: 'user_2abc', department: 'finance', from: '2026-11-01T00:00:00.000Z',
+    })
+    expect(report.filename).toBe('nexaknow-audit-report-20261130-1805.csv')
+    expect(report.events).toBe(42)
+    expect(await report.blob.text()).toBe('data')
+  })
+
+  it('names the file itself when the server name is missing or unexpected', async () => {
+    respondWithFile(200, { ...FILE_HEADERS, 'Content-Disposition': 'attachment; filename="../../evil.xlsx"' })
+
+    const report = await exportAuditReport(token, {}, 'xlsx')
+
+    expect(report.filename).toBe('nexaknow-audit-report.xlsx')
+  })
+
+  it.each([
+    ['a missing count', { 'Content-Type': 'text/csv' }],
+    ['a count that is not a number', { ...FILE_HEADERS, 'X-Report-Events': 'many' }],
+    ['a count over the cap', { ...FILE_HEADERS, 'X-Report-Events': '10001' }],
+  ])('rejects %s', async (_case, headers) => {
+    respondWithFile(200, headers)
+
+    await expect(exportAuditReport(token, {}, 'csv')).rejects.toMatchObject({ kind: 'invalid-response' })
+  })
+
+  it('keeps the backend detail of a refusal for the screen to translate', async () => {
+    respondWithFile(422, { 'Content-Type': 'application/json' }, {
+      detail: 'More than 10000 events match these filters. Narrow them to export a report.',
+    })
+
+    await expect(exportAuditReport(token, {}, 'csv')).rejects.toMatchObject({
+      status: 422, detail: 'More than 10000 events match these filters. Narrow them to export a report.',
+    })
   })
 })

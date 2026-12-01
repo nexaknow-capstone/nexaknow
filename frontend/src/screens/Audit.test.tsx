@@ -22,8 +22,8 @@ function person(id: string, name: string | null, department: string) {
   return { id, role: 'employee', department, job_title: null, active: true, name, email: null }
 }
 
-type Reply = { status: number; body?: unknown }
-type Lists = { people?: Reply; documents?: Reply; deleted?: Reply }
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> }
+type Lists = { people?: Reply; documents?: Reply; deleted?: Reply; report?: Reply | (() => Promise<Reply>) }
 
 const EMPTY: Reply = { status: 200, body: [] }
 
@@ -37,18 +37,23 @@ function respondAudit(...responses: Reply[]) {
 function respondAuditWith(lists: Lists, ...responses: Reply[]) {
   const queue = [...responses]
   const fetchMock = vi.fn(async (url?: string) => {
-    const { status, body } = url?.startsWith('/api/identity/users')
-      ? lists.people ?? EMPTY
-      : url === '/api/documents/deleted'
-        ? lists.deleted ?? EMPTY
-        : url === '/api/documents'
-          ? lists.documents ?? EMPTY
-          : queue.length > 1 ? queue.shift()! : queue[0]
+    const exporting = url === '/api/audit/events/export'
+    const report = exporting && typeof lists.report === 'function' ? await lists.report() : lists.report
+    const { status, body, headers } = exporting
+      ? (report as Reply | undefined) ?? EMPTY
+      : url?.startsWith('/api/identity/users')
+        ? lists.people ?? EMPTY
+        : url === '/api/documents/deleted'
+          ? lists.deleted ?? EMPTY
+          : url === '/api/documents'
+            ? lists.documents ?? EMPTY
+            : queue.length > 1 ? queue.shift()! : queue[0]
     return {
       status,
       ok: status >= 200 && status < 300,
-      headers: new Headers({ 'Content-Type': 'application/json' }),
+      headers: new Headers(headers ?? { 'Content-Type': 'application/json' }),
       json: async () => body,
+      blob: async () => new Blob([String(body ?? '')]),
     }
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -64,11 +69,47 @@ const denied = stored({
   target_id: null,
 })
 
-// the audit log requests only, in order
+// the audit log requests only, in order (reports are counted separately)
 function urls(fetchMock: ReturnType<typeof respondAudit>) {
   return (fetchMock.mock.calls as unknown as [string][])
     .map(([url]) => url)
-    .filter((url) => url.startsWith('/api/audit/events'))
+    .filter((url) => url.startsWith('/api/audit/events') && url !== '/api/audit/events/export')
+}
+
+// the report requests: their JSON bodies, in order
+function reportRequests(fetchMock: ReturnType<typeof respondAudit>) {
+  return (fetchMock.mock.calls as unknown as [string, RequestInit][])
+    .filter(([url]) => url === '/api/audit/events/export')
+    .map(([, init]) => ({ method: init.method, body: JSON.parse(init.body as string) }))
+}
+
+const REPORT_FILE: Reply = {
+  status: 200,
+  body: 'Recorded (UTC),Actor\r\n',
+  headers: {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="nexaknow-audit-report-20261130-1805.csv"',
+    'X-Report-Events': '142',
+  },
+}
+
+// the browser download: the file is handed to a link that is clicked
+function captureDownloads() {
+  const saved: string[] = []
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }
+  URL.createObjectURL = vi.fn(() => 'blob:report')
+  URL.revokeObjectURL = vi.fn()
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    saved.push(this.download)
+  })
+  return {
+    saved,
+    restore: () => {
+      click.mockRestore()
+      URL.createObjectURL = original.create
+      URL.revokeObjectURL = original.revoke
+    },
+  }
 }
 
 // what a row shows, column by column (When, Actor, Department, Action,
@@ -454,5 +495,137 @@ describe('Audit screen', { timeout: 15_000 }, () => {
     // an action this screen does not know reads as words, never its stored name
     expect(shown(rows[5]).slice(2)).toEqual(['Document archive', 'Success', 'Not shown here'])
     expectNothingShown('user_2priya', 'user_2gone', DOC_ID, 'document.archive', 'ai.conversation_delete')
+  })
+
+  // Generate Report (docs/decisions/0036): every event matching the active
+  // filters, built and audited by the backend, downloaded as a file
+
+  it('offers no report while nothing matches the filters', async () => {
+    respondAudit({ status: 200, body: [] })
+
+    renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+    await screen.findByText('No events have been recorded yet.')
+
+    expect(screen.getByRole('button', { name: 'Generate Report' })).toBeDisabled()
+  })
+
+  it('generates a CSV of the active filters and downloads it', async () => {
+    const fetchMock = respondAuditWith({ report: REPORT_FILE }, { status: 200, body: [stored()] })
+    const downloads = captureDownloads()
+    try {
+      renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+      await screen.findAllByRole('row')
+      fireEvent.change(screen.getByLabelText('Outcome'), { target: { value: 'denied' } })
+      await vi.waitFor(() => expect(urls(fetchMock)).toHaveLength(2))
+      await screen.findAllByRole('row')
+
+      const trigger = screen.getByRole('button', { name: 'Generate Report' })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      const formats = within(screen.getByRole('group', { name: 'Report format' }))
+      expect(formats.getAllByRole('button').map((b) => b.textContent)).toEqual(['CSV', 'Excel (.xlsx)'])
+      fireEvent.click(formats.getByRole('button', { name: 'CSV' }))
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Report downloaded (142 events).')
+      // a POST with the filters in its body, never in the URL
+      expect(reportRequests(fetchMock)).toEqual([{ method: 'POST', body: { format: 'csv', outcome: 'denied' } }])
+      expect(downloads.saved).toEqual(['nexaknow-audit-report-20261130-1805.csv'])
+    } finally {
+      downloads.restore()
+    }
+  })
+
+  it('generates an Excel report with every active filter', async () => {
+    const fetchMock = respondAuditWith(
+      {
+        people: { status: 200, body: [person('user_2priya', 'Priya Nair', 'finance')] },
+        report: { ...REPORT_FILE, headers: { ...REPORT_FILE.headers, 'Content-Disposition': 'attachment; filename="nexaknow-audit-report-20261130-1805.xlsx"' } },
+      },
+      { status: 200, body: [stored()] }
+    )
+    const downloads = captureDownloads()
+    try {
+      renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+      await screen.findByRole('option', { name: 'Priya Nair' })
+      fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'user_2priya' } })
+      fireEvent.change(screen.getByLabelText('Department'), { target: { value: 'finance' } })
+      fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'document.approve' } })
+      await vi.waitFor(() => expect(urls(fetchMock)).toHaveLength(4))
+      await screen.findAllByRole('row')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Report' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Excel (.xlsx)' }))
+
+      await screen.findByRole('status')
+      expect(reportRequests(fetchMock)[0].body).toEqual({
+        format: 'xlsx', action: 'document.approve', actor: 'user_2priya', department: 'finance',
+      })
+      expect(downloads.saved).toEqual(['nexaknow-audit-report-20261130-1805.xlsx'])
+    } finally {
+      downloads.restore()
+    }
+  })
+
+  it('says it is generating, and allows no second report meanwhile', async () => {
+    let finish: (reply: Reply) => void = () => {}
+    const pending = new Promise<Reply>((resolve) => { finish = resolve })
+    respondAuditWith({ report: () => pending }, { status: 200, body: [stored()] })
+    const downloads = captureDownloads()
+    try {
+      renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+      await screen.findAllByRole('row')
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Report' }))
+      fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+
+      expect(await screen.findByRole('button', { name: 'Generating…' })).toBeDisabled()
+      finish(REPORT_FILE)
+      expect(await screen.findByRole('status')).toHaveTextContent('Report downloaded')
+    } finally {
+      downloads.restore()
+    }
+  })
+
+  it.each([
+    [{ status: 422, body: { detail: 'More than 10000 events match these filters. Narrow them to export a report.' } },
+      'More than 10,000 events match these filters. Narrow them to generate a report.'],
+    [{ status: 429, body: { detail: 'Report limit reached. Try again later.' } },
+      'You have generated 10 reports in the last hour. Try again later.'],
+    [{ status: 403, body: { detail: 'Audit access not allowed' } }, 'You do not have access to the audit log.'],
+    [{ status: 401 }, 'Your session has expired. Sign in again to generate a report.'],
+    [{ status: 500 }, 'The report could not be generated. Please try again.'],
+  ])('explains a failed report (%#)', async (reply, message) => {
+    respondAuditWith({ report: reply }, { status: 200, body: [stored()] })
+    const downloads = captureDownloads()
+    try {
+      renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+      await screen.findAllByRole('row')
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Report' }))
+      fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(downloads.saved).toEqual([])
+    } finally {
+      downloads.restore()
+    }
+  })
+
+  it('clears the last report’s result when the filters change', async () => {
+    const fetchMock = respondAuditWith({ report: REPORT_FILE }, { status: 200, body: [stored()] })
+    const downloads = captureDownloads()
+    try {
+      renderSignedIn(<Audit />, { user: SUPER_ADMIN })
+      await screen.findAllByRole('row')
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Report' }))
+      fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+      await screen.findByRole('status')
+
+      fireEvent.change(screen.getByLabelText('Outcome'), { target: { value: 'failed' } })
+      await vi.waitFor(() => expect(urls(fetchMock)).toHaveLength(2))
+
+      expect(screen.queryByText(/Report downloaded/)).not.toBeInTheDocument()
+    } finally {
+      downloads.restore()
+    }
   })
 })

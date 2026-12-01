@@ -144,6 +144,25 @@ export async function apiGetBlob(
   return await response.blob()
 }
 
+/**
+ * POST a JSON body and receive a file (a generated report), with the
+ * response headers for the file's name and details. On failure the
+ * backend's `detail` is kept for the caller to translate, as apiPostJson
+ * does; it is never shown directly.
+ */
+export async function apiPostJsonBlob(
+  path: string,
+  body: unknown,
+  getToken: () => Promise<string | null>
+): Promise<{ blob: Blob; headers: Headers }> {
+  const response = await authorizedFetch(path, getToken, { method: 'POST', body: JSON.stringify(body) }, '*/*')
+  if (!response.ok) {
+    const detail = await errorDetail(response)
+    throw new ApiError('http', response.status, `Request failed (${response.status}).`, detail)
+  }
+  return { blob: await response.blob(), headers: response.headers }
+}
+
 async function authorizedFetch(
   path: string,
   getToken: () => Promise<string | null>,

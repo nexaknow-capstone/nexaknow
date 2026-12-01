@@ -1,20 +1,38 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.audit.adapters.outbound.report.writers import to_csv, to_xlsx
+from app.audit.application.export_audit_events import (
+    MAX_EXPORT_EVENTS,
+    ExportRateLimited,
+    ExportTooLarge,
+    export_audit_events,
+)
 from app.audit.application.list_audit_events import (
     MAX_EVENTS,
     AuditAccessDenied,
     InvalidAuditFilter,
     list_audit_events,
 )
-from app.audit.application.ports import AuditFilter, AuditLog, AuditTrail
+from app.audit.application.ports import (
+    AuditFilter,
+    AuditLog,
+    AuditTrail,
+    ExportLimiter,
+    ReportNames,
+)
 from app.audit.domain.events import AuditEvent, AuditOutcome
-from app.audit.infrastructure.dependencies import get_audit_log, get_audit_trail
+from app.audit.infrastructure.dependencies import (
+    get_audit_log,
+    get_audit_trail,
+    get_export_limiter,
+    get_report_names,
+)
 from app.identity.adapters.inbound.authentication import get_active_user_id
 from app.identity.application.actor_profile import get_actor_profile
 from app.identity.application.get_current_user import UserNotProvisioned
@@ -128,3 +146,97 @@ def get_audit_events(
         raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
     response.headers.update(NO_STORE)
     return [to_response(event) for event in events]
+
+
+# the same filters as GET /audit/events, in a JSON body: a report is an
+# action (it is audited and counted against a limit), and filters such as a
+# person's id stay out of URLs and their logs (docs/decisions/0036)
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["csv", "xlsx"]
+    action: Annotated[str | None, Field(max_length=64, pattern=ACTION_PATTERN)] = None
+    outcome: AuditOutcome | None = None
+    actor: Annotated[str | None, Field(max_length=MAX_TEXT_LENGTH, pattern=ACTOR_PATTERN)] = None
+    department: Annotated[
+        str | None, Field(max_length=MAX_TEXT_LENGTH, pattern=DEPARTMENT_PATTERN)
+    ] = None
+    occurred_from: Annotated[datetime | None, Field(alias="from")] = None
+    occurred_to: Annotated[datetime | None, Field(alias="to")] = None
+
+
+TOO_MANY_EVENTS = (
+    f"More than {MAX_EXPORT_EVENTS} events match these filters. Narrow them to export a report."
+)
+MEDIA_TYPES = {
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+
+# Super Admin only (docs/decisions/0036). Every matching event up to the cap,
+# as a CSV or a genuine XLSX file built in memory and never stored. A report
+# is recorded as audit.export before the file is returned; a refusal is
+# recorded as denied and too many matches as failed, each committed alone
+@router.post(
+    "/events/export",
+    responses={
+        200: {
+            "description": "The report file",
+            "content": {media: {} for media in MEDIA_TYPES.values()},
+        },
+        403: {"model": ErrorResponse, "description": "Not a Super Admin"},
+        422: {"description": "Invalid request or period, or too many matching events"},
+        429: {"model": ErrorResponse, "description": "Too many reports in the last hour"},
+    },
+)
+def export_audit_report(
+    body: ExportRequest,
+    actor_id: Annotated[str, Depends(get_active_user_id)],
+    actor_role: Annotated[str | None, Depends(get_actor_role)],
+    trail: Annotated[AuditTrail, Depends(get_audit_trail)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+    names: Annotated[ReportNames, Depends(get_report_names)],
+    limiter: Annotated[ExportLimiter, Depends(get_export_limiter)],
+    session: Annotated[Session, Depends(get_session)],
+) -> Response:
+    audit_filter = AuditFilter(
+        action=body.action,
+        outcome=body.outcome,
+        actor_id=body.actor,
+        department=body.department,
+        occurred_from=body.occurred_from,
+        occurred_to=body.occurred_to,
+    )
+    try:
+        report = export_audit_events(trail, audit, names, limiter, actor_id, actor_role, audit_filter)
+    except AuditAccessDenied:
+        session.commit()
+        raise HTTPException(
+            status_code=403, detail="Audit access not allowed", headers=NO_STORE
+        ) from None
+    except ExportRateLimited as limited:
+        raise HTTPException(
+            status_code=429, detail="Report limit reached. Try again later.",
+            headers={**NO_STORE, "Retry-After": str(int(limited.retry_after))},
+        ) from None
+    except InvalidAuditFilter as error:
+        raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
+    except ExportTooLarge:
+        session.commit()
+        raise HTTPException(status_code=422, detail=TOO_MANY_EVENTS, headers=NO_STORE) from None
+
+    content = to_csv(report) if body.format == "csv" else to_xlsx(report)
+    # the success is committed before the file leaves: no report without
+    # its audit record
+    session.commit()
+    filename = f"nexaknow-audit-report-{report.generated_at:%Y%m%d-%H%M}.{body.format}"
+    return Response(
+        content=content,
+        media_type=MEDIA_TYPES[body.format],
+        headers={
+            **NO_STORE,
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Report-Events": str(len(report.events)),
+        },
+    )
