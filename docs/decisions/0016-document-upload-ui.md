@@ -1,6 +1,8 @@
 # 0016. Document upload UI
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0034: the backend now stores
+  and compares every department in one canonical form and refuses values
+  that would not compare the same way in Python and PostgreSQL
 - **Date:** 2026-10-22
 
 ## Context

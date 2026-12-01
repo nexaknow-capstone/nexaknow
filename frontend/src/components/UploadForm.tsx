@@ -10,6 +10,7 @@ import {
   checkFile,
   describeUploadError,
   formatSize,
+  formatDepartment,
   normalizeDepartment,
   type LoadProblem,
 } from '../screens/documentDisplay'
@@ -269,23 +270,22 @@ export function UploadForm({ onUploaded }: { onUploaded: (document: DocumentSumm
               onChange={(e) => setDepartment(e.target.value)}
               maxLength={255}
               autoComplete="off"
-              aria-describedby={`${id}-department-hint`}
               className={`mt-2 ${FIELD}`}
             />
           ) : (
-            <input
-              id={`${id}-department`}
-              value={ownDepartment}
-              readOnly
-              aria-describedby={`${id}-department-hint`}
-              className={`mt-2 ${FIELD} bg-paper text-muted`}
-            />
+            <>
+              <input
+                id={`${id}-department`}
+                value={formatDepartment(ownDepartment)}
+                readOnly
+                aria-describedby={`${id}-department-hint`}
+                className={`mt-2 ${FIELD} bg-paper text-muted`}
+              />
+              <p id={`${id}-department-hint`} className="mt-1 text-xs text-muted">
+                Managers upload into their own department.
+              </p>
+            </>
           )}
-          <p id={`${id}-department-hint`} className="mt-1 text-xs text-muted">
-            {isSuperAdmin
-              ? 'Lowercase department id, for example finance.'
-              : 'Managers upload into their own department.'}
-          </p>
         </div>
 
         {/* access rules */}
@@ -357,7 +357,7 @@ export function UploadForm({ onUploaded }: { onUploaded: (document: DocumentSumm
                       className={FIELD}
                     />
                   ) : (
-                    <span className="px-3 text-sm font-semibold text-ink">{ownDepartment}</span>
+                    <span className="px-3 text-sm font-semibold text-ink">{formatDepartment(ownDepartment)}</span>
                   )}
                   <button
                     type="button"

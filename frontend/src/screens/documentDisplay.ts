@@ -83,10 +83,39 @@ export function checkFile(file: File | null): string | null {
   return null
 }
 
-/** Department ids are lowercase and trimmed (docs/decisions/0016); the
- *  backend compares them exactly, so "Finance " and "finance" must match. */
+// the backend's department rule (docs/decisions/0034), step for step: only
+// these ASCII whitespace characters are trimmed and only A-Z lowercased
+const DEPARTMENT_EDGE_WHITESPACE = /^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g
+
+/** A typed department in the canonical form the backend stores
+ *  (docs/decisions/0016, 0034), so "Finance " and "finance" are one
+ *  department. Anything the backend would refuse, such as a control
+ *  character, is left as it is for the backend to refuse. */
 export function normalizeDepartment(raw: string): string {
-  return raw.trim().toLowerCase()
+  return raw.replace(DEPARTMENT_EDGE_WHITESPACE, '').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+}
+
+/** Words written in capitals wherever they appear in a department id. The
+ *  only place this is decided; add an acronym here, never at a call site. */
+const DEPARTMENT_ACRONYMS: Record<string, string> = { it: 'IT', hr: 'HR' }
+
+/**
+ * The label shown for a stored department id, for any department, including
+ * ones added later: underscores, hyphens and spaces separate words, each
+ * word starts with a capital, and known acronyms are written in capitals
+ * ("customer_support" is "Customer Support", "it" is "IT"). Display only:
+ * forms, filters and requests keep sending the stored id.
+ */
+export function formatDepartment(id: string): string {
+  return id
+    .trim()
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((word) => {
+      const lower = word.toLowerCase()
+      return DEPARTMENT_ACRONYMS[lower] ?? lower.charAt(0).toUpperCase() + lower.slice(1)
+    })
+    .join(' ')
 }
 
 // the backend's known upload messages (docs/decisions/0013) and what to show
@@ -215,19 +244,4 @@ export function formatDateTime(iso: string | null): string {
   return new Date(iso).toLocaleString('en-AU', {
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   })
-}
-
-/** How a department reads on screen. Administrators type departments freely,
- *  so unlike ROLE_LABELS and STATUS_LABELS this cannot be a lookup table: the
- *  stored id stays lowercase and each word is capitalised for display. */
-const DEPARTMENT_ACRONYMS = new Set(['it', 'hr', 'qa', 'pr', 'ict', 'rd'])
-
-export function formatDepartment(raw: string | null | undefined): string {
-  return normalizeDepartment(raw ?? '')
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) =>
-      DEPARTMENT_ACRONYMS.has(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1),
-    )
-    .join(' ')
 }

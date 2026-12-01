@@ -2,13 +2,20 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.audit.adapters.outbound.persistence.audit_log import SqlAlchemyAuditLog
+from app.documents.adapters.outbound.ledger.local_ledger import LocalPurgeLedger
 from app.documents.adapters.outbound.persistence.document_repository import (
     SqlAlchemyDocumentRepository,
 )
+from app.documents.adapters.outbound.persistence.models import (
+    DocumentAccessRuleRecord,
+    DocumentRecord,
+)
 from app.documents.adapters.outbound.storage.local_storage import LocalDocumentStorage
+from app.documents.application.manage_deletion import request_early_purge
 from app.documents.domain.access_policy import (
     AccessRule,
     ActorRole,
@@ -18,12 +25,17 @@ from app.documents.domain.access_policy import (
 )
 from app.documents.domain.deletion import DeletionSource
 from app.documents.domain.documents import StoredFile, submit_document
+from app.documents.infrastructure.purge_runner import PurgeOutcome, run_purge
 from app.knowledge.adapters.outbound.documents.documents_source import DocumentsSource
 from app.knowledge.adapters.outbound.persistence.knowledge_repository import (
     SqlAlchemyKnowledgeRepository,
     keyword_query,
 )
-from app.knowledge.adapters.outbound.persistence.models import DocumentChunkRecord
+from app.knowledge.adapters.outbound.persistence.models import (
+    DocumentChunkRecord,
+    DocumentIndexStateRecord,
+)
+from app.knowledge.adapters.outbound.persistence.vector_type import to_vector_literal
 from app.knowledge.domain.chunks import IndexProblem, IndexState
 from app.knowledge.infrastructure.indexing_runner import index_pending
 from app.main import app
@@ -261,6 +273,78 @@ def test_search_itself_refuses_deleted_documents(factory, corpus):
             [corpus["finance"].id], "travel budget", embed_text("travel budget"), 10)
 
     assert chunks == []
+
+
+# permanent deletion (docs/decisions/0020): the real purge path, from a soft
+# deletion through an early purge to run_purge, as the API runs it
+def purge(factory, storage, ledger_dir, document_id):
+    with factory() as session:
+        repository = SqlAlchemyDocumentRepository(session)
+        repository.save(repository.get(document_id).soft_delete(
+            ADMIN, datetime.now(UTC), timedelta(days=30), DeletionSource.DIRECT, "old"))
+        session.commit()
+    with factory() as session:
+        request_early_purge(
+            SqlAlchemyDocumentRepository(session), SqlAlchemyAuditLog(session), ADMIN, document_id, "old")
+        session.commit()
+    return run_purge(factory, storage, LocalPurgeLedger(ledger_dir), document_id, ADMIN.user_id)
+
+
+# what is stored for one document: its row, chunks (each with its
+# embedding), index state and access rules
+def stored_rows(factory, document_id):
+    with factory() as session:
+        def count(model, column):
+            return session.scalar(select(func.count()).select_from(model).where(column == document_id))
+        return {
+            "document": count(DocumentRecord, DocumentRecord.id),
+            "chunks": count(DocumentChunkRecord, DocumentChunkRecord.document_id),
+            "embeddings": session.scalar(
+                select(func.count(DocumentChunkRecord.embedding))
+                .where(DocumentChunkRecord.document_id == document_id)),
+            "index_state": count(DocumentIndexStateRecord, DocumentIndexStateRecord.document_id),
+            "access_rules": count(DocumentAccessRuleRecord, DocumentAccessRuleRecord.document_id),
+        }
+
+
+# a purged document leaves nothing the Copilot could quote: its chunks and
+# their embeddings go with it (ON DELETE CASCADE), the other documents keep
+# theirs, and no search, even one handed its id, can return it
+def test_a_purged_document_leaves_no_indexed_data_or_retrieval(factory, corpus, storage, tmp_path):
+    purged, kept = corpus["finance"].id, corpus["hr"].id
+    before, kept_before = stored_rows(factory, purged), stored_rows(factory, kept)
+    with factory() as session:
+        kept_chunks = session.execute(
+            select(DocumentChunkRecord.position, DocumentChunkRecord.content)
+            .where(DocumentChunkRecord.document_id == kept)).all()
+    assert before["chunks"] > 0 and before["embeddings"] == before["chunks"]
+    assert before["index_state"] == 1 and before["access_rules"] == 1
+    assert kept_before["chunks"] > 0 and kept_before["index_state"] == 1
+    assert purged in found(factory, ADMIN) and purged in found(factory, EMPLOYEE)
+
+    assert purge(factory, storage, tmp_path / "ledger", purged) is PurgeOutcome.PURGED
+
+    assert stored_rows(factory, purged) == {
+        "document": 0, "chunks": 0, "embeddings": 0, "index_state": 0, "access_rules": 0,
+    }
+    assert stored_rows(factory, kept) == kept_before
+    with factory() as session:
+        assert session.execute(
+            select(DocumentChunkRecord.position, DocumentChunkRecord.content)
+            .where(DocumentChunkRecord.document_id == kept)).all() == kept_chunks
+        # the nearest neighbours of the question, over every stored
+        # embedding and without any filter, hold nothing of it either
+        nearest = session.scalars(
+            text("SELECT document_id FROM document_chunks ORDER BY embedding <=> CAST(:query AS vector)"),
+            {"query": to_vector_literal(embed_text("travel budget"))},
+        ).all()
+        stale = SqlAlchemyKnowledgeRepository(session).search(
+            [purged], "travel budget", embed_text("travel budget"), 10)
+    assert purged not in nearest and kept in nearest
+    assert stale == []
+    assert purged not in found(factory, ADMIN)
+    assert purged not in found(factory, EMPLOYEE)
+    assert kept in found(factory, ADMIN)
 
 
 def test_keyword_and_vector_matches_are_both_found(factory, corpus):

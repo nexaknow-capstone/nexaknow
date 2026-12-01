@@ -7,7 +7,7 @@ from app.identity.application.authorize_user_management import (
     authorize_user_management,
 )
 from app.identity.application.ports import UserRepository
-from app.identity.domain.users import Role, User
+from app.identity.domain.users import Role, User, canonical_department, normalize_department
 
 PROVISION_ACTION = "user.provision"
 
@@ -50,7 +50,11 @@ def provision_user(
     role: Role,
     department: str,
 ) -> ProvisionResult:
-    new_user = User(id=new_user_id, role=role, department=department)
+    # stored canonical, as change_user_access does: a user stored as
+    # "Finance" would never match a deny rule for "finance". Authorized on
+    # the canonical form first, so a refused caller is always audited, then
+    # validated (InvalidDepartment)
+    new_user = User(id=new_user_id, role=role, department=canonical_department(department))
     actor = users.get(actor_id)
     try:
         if actor is None:
@@ -59,6 +63,7 @@ def provision_user(
     except UserManagementDenied:
         record_denial(audit, actor_id, PROVISION_ACTION, new_user_id)
         raise
+    normalize_department(department)
 
     result = _save_if_new(users, new_user)
     if result.created:
@@ -71,5 +76,5 @@ def provision_user(
 def provision_initial_super_admin(
     users: UserRepository, user_id: str, department: str
 ) -> User:
-    new_user = User(id=user_id, role=Role.SUPER_ADMIN, department=department)
+    new_user = User(id=user_id, role=Role.SUPER_ADMIN, department=normalize_department(department))
     return _save_if_new(users, new_user).user

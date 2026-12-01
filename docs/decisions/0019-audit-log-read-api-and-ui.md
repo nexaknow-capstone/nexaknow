@@ -1,6 +1,8 @@
 # 0019. Audit log read API and UI
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0035: the audit log is also
+  filtered by user, department and period, events record the actor's
+  department from then on, and actors are shown with their names
 - **Date:** 2026-10-22
 
 ## Context

@@ -38,7 +38,7 @@ describe('Profile screen', () => {
     expect(screen.getByText('Loading your profile…')).toBeInTheDocument()
     expect(await screen.findByLabelText('Job title')).toHaveValue('CEO')
     expect(screen.getByText('Job title', { selector: 'dt' }).nextSibling).toHaveTextContent('CEO')
-    expect(screen.getByText('Department').nextSibling).toHaveTextContent('IT')
+    expect(screen.getByText('Department').nextSibling).toHaveTextContent(/^IT$/)
     expect(screen.getByText('Security role').nextSibling).toHaveTextContent('Super Admin')
   })
 

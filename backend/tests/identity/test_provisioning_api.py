@@ -130,6 +130,64 @@ def test_actor_id_in_the_body_is_not_accepted(client, sign_in_as, migrated_engin
     assert response.status_code == 403
 
 
+# a user stored as "Finance" would never match a DENY for "finance"
+# (docs/decisions/0016), so departments are stored canonical
+def test_department_is_stored_canonical(client, sign_in_as, migrated_engine):
+    sign_in_as("user_admin")
+
+    response = provision(client, "user_new", "employee", " Finance\t")
+
+    assert response.status_code == 201
+    assert response.json()["department"] == "finance"
+    assert stored_user(migrated_engine, "user_new").department == "finance"
+
+
+def test_the_same_department_in_another_case_is_the_same_user(client, sign_in_as, migrated_engine):
+    sign_in_as("user_admin")
+
+    response = provision(client, "user_employee", "employee", "FINANCE")
+
+    assert response.status_code == 200
+    assert stored_events(migrated_engine) == []
+
+
+def test_a_manager_may_write_their_own_department_in_any_case(client, sign_in_as, migrated_engine):
+    sign_in_as("user_manager")
+
+    response = provision(client, "user_new", "employee", "Finance")
+
+    assert response.status_code == 201
+    assert stored_user(migrated_engine, "user_new").department == "finance"
+
+
+@pytest.mark.parametrize("department", ["\t", "fin\x01ance", "\u00a0finance"])
+def test_an_invalid_department_is_refused_and_nothing_is_stored(
+    client, sign_in_as, migrated_engine, department
+):
+    sign_in_as("user_admin")
+
+    response = provision(client, "user_new", "employee", department)
+
+    assert response.status_code == 422
+    assert stored_user(migrated_engine, "user_new") is None
+    assert stored_events(migrated_engine) == []
+
+
+# authorization comes first: a caller who may not provision is refused and
+# audited whatever the department, never told it is invalid
+def test_a_refused_caller_is_audited_even_with_an_invalid_department(
+    client, sign_in_as, migrated_engine
+):
+    sign_in_as("user_employee")
+
+    response = provision(client, "user_new", "employee", "\t")
+
+    assert response.status_code == 403
+    assert stored_events(migrated_engine) == [
+        ("user_employee", "user.provision", "denied", "user_new")
+    ]
+
+
 def test_invalid_role_is_rejected(client, sign_in_as):
     sign_in_as("user_admin")
 

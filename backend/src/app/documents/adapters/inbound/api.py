@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, StringConstraints, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
@@ -42,6 +42,7 @@ from app.documents.domain.access_policy import (
     Principal,
     RuleEffect,
     SubjectType,
+    normalize_department,
 )
 from app.documents.domain.documents import (
     Document,
@@ -69,12 +70,6 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 NO_STORE = {"Cache-Control": "no-store"}
 MAX_ACCESS_RULES = 50
 MAX_TEXT_LENGTH = 255
-
-# trimmed first, then checked, so " finance " and "finance" are the same
-# department and a value of only spaces is rejected as blank
-TrimmedText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_LENGTH)
-]
 
 
 # a pending Manager deletion request on a listed document, shown only to
@@ -121,11 +116,23 @@ def to_response(document: Document) -> DocumentResponse:
 class AccessRuleInput(BaseModel):
     effect: RuleEffect
     subject_type: SubjectType
-    subject_value: TrimmedText
+    # as sent: how it is cleaned depends on the subject type (to_access_rule)
+    subject_value: str = Field(max_length=MAX_TEXT_LENGTH)
 
 
 ACCESS_RULES = TypeAdapter(list[AccessRuleInput])
-OWNING_DEPARTMENT = TypeAdapter(TrimmedText)
+
+
+# a department value is validated by the one department rule, exactly as
+# Identity validates users' departments (docs/decisions/0034), so both APIs
+# accept the same inputs; role and user values are trimmed as before.
+# Raises ValueError, which callers answer with 422
+def to_access_rule(rule: AccessRuleInput) -> AccessRule:
+    if rule.subject_type is SubjectType.DEPARTMENT:
+        value = normalize_department(rule.subject_value)
+    else:
+        value = rule.subject_value.strip()
+    return AccessRule(rule.effect, rule.subject_type, value)
 
 
 class UnknownRole(Exception):
@@ -190,9 +197,7 @@ def parse_access_rules(raw: str | None) -> tuple[AccessRule, ...]:
         if len(rules) > MAX_ACCESS_RULES:
             raise ValueError("too many rules")
         # AccessRule itself rejects unknown roles in role rules
-        return tuple(
-            AccessRule(rule.effect, rule.subject_type, rule.subject_value) for rule in rules
-        )
+        return tuple(to_access_rule(rule) for rule in rules)
     # pydantic's ValidationError is a ValueError, so this covers bad JSON too
     except ValueError:
         raise invalid("Invalid access rules") from None
@@ -318,7 +323,8 @@ def post_document(
     audit: Annotated[AuditLog, Depends(get_audit_log)],
     session: Annotated[Session, Depends(get_session)],
 ) -> DocumentResponse:
-    department = form.owning_department.strip()
+    # as sent; the Manager check compares its canonical form
+    department = form.owning_department
     try:
         authorize_uploader(audit, principal, department)
         rules = parse_access_rules(form.access_rules)
@@ -332,7 +338,9 @@ def post_document(
     # only a Super Admin can reach this with a blank or overlong department;
     # anyone else was refused above
     try:
-        department = OWNING_DEPARTMENT.validate_python(department)
+        # the one department rule (docs/decisions/0034), as for users: stored
+        # canonical, and anything else refused here, before the file is read
+        department = normalize_department(department)
     except ValueError:
         raise invalid("Invalid owning department") from None
     if form.file is None:
@@ -450,10 +458,7 @@ def post_approve(
     if body is not None and body.access_rules is not None:
         try:
             # AccessRule itself rejects unknown roles in role rules
-            rules = tuple(
-                AccessRule(rule.effect, rule.subject_type, rule.subject_value)
-                for rule in body.access_rules
-            )
+            rules = tuple(to_access_rule(rule) for rule in body.access_rules)
         except ValueError:
             raise invalid("Invalid access rules") from None
     result = _review(

@@ -110,7 +110,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
         <p className="mt-1 text-sm text-muted">
           {isAdmin
             ? 'You can see every department. Actions are recorded in the audit log.'
-            : `Everything here is scoped to ${formatDepartment(user?.department)}.`}
+            : `Everything here is scoped to ${formatDepartment(user?.department ?? '')}.`}
         </p>
       </div>
 
@@ -146,7 +146,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (s: Screen) => void }) {
         <DocumentOverview
           documents={load.documents}
           isAdmin={isAdmin}
-          department={formatDepartment(user?.department) || undefined}
+          department={user?.department}
         />
       )}
 
@@ -217,7 +217,7 @@ function DocumentOverview({
           <Stat label="Copilot queries today" unknown />
         ) : (
           <>
-            <Stat label="Department" value={department} />
+            <Stat label="Department" value={department === undefined ? undefined : formatDepartment(department)} />
             <Stat label="Your recent questions" unknown />
           </>
         )}

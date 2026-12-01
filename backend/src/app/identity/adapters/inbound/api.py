@@ -152,6 +152,9 @@ def provision(
         # keep the audit record of the denied attempt; no user was changed
         session.commit()
         raise HTTPException(status_code=403, detail="User management not allowed")
+    except InvalidDepartment as error:
+        # fixed messages from the domain, never input; nothing was stored
+        raise HTTPException(status_code=422, detail=str(error), headers=NO_STORE) from None
     except UserAlreadyProvisioned:
         raise HTTPException(
             status_code=409, detail="User already provisioned with different details"

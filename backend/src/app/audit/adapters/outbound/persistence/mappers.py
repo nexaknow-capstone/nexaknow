@@ -10,6 +10,7 @@ def event_to_record(event: AuditEvent) -> AuditEventRecord:
         action=event.action,
         outcome=event.outcome.value,
         target_id=event.target_id,
+        department=event.department,
     )
 
 
@@ -23,4 +24,5 @@ def record_to_event(record: AuditEventRecord) -> AuditEvent:
         action=record.action,
         outcome=AuditOutcome(record.outcome),
         target_id=record.target_id,
+        department=record.department,
     )

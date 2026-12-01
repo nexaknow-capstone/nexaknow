@@ -17,3 +17,6 @@ class AuditEventRecord(Base):
     action: Mapped[str] = mapped_column(String)
     outcome: Mapped[str] = mapped_column(String)
     target_id: Mapped[str | None] = mapped_column(String)
+    # the actor's department when the event was recorded; NULL for events
+    # recorded before 0009 and for actors without an account (0035)
+    department: Mapped[str | None] = mapped_column(String)
